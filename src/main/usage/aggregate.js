@@ -67,6 +67,23 @@ const SOURCES = [
 ];
 const sourceName = entrypoint => (SOURCES.find(([re]) => re.test(entrypoint || '')) || [0, 'Other'])[1];
 
+const largestFirst = list => list.sort((a, b) => b.total - a.total);
+const sourceList = totals => largestFirst([...totals].map(([name, total]) => ({ name, total })));
+
+// Responses by hour for the last week and by day for the last year; `add` takes a time and how many responses fell on it.
+function createRhythm(now) {
+  const weekStart = startOfDay(now) - 6 * DAY;
+  const week = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const daysStart = startOfBucket(now, 'week') - (YEAR_WEEKS - 1) * 7 * DAY;
+  const days = new Array(Math.round((startOfDay(now) - daysStart) / DAY) + 1).fill(0);
+  const add = (t, responses = 1) => {
+    if (t > now) return;
+    if (t >= weekStart) week[Math.floor((startOfDay(t) - weekStart) / DAY)][new Date(t).getHours()] += responses;
+    if (t >= daysStart) days[Math.round((startOfDay(t) - daysStart) / DAY)] += responses;
+  };
+  return { rhythm: { weekStart, week, daysStart, days }, add };
+}
+
 function overlap(start, dur, since, now) {
   return Math.max(0, Math.min(start + dur, now) - Math.max(start, since));
 }
@@ -101,10 +118,7 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
   const projects = new Map();
   const sources = new Map();
   const points = [];
-  const weekStart = startOfDay(now) - 6 * DAY;
-  const week = Array.from({ length: 7 }, () => new Array(24).fill(0));
-  const daysStart = startOfBucket(now, 'week') - (YEAR_WEEKS - 1) * 7 * DAY;
-  const days = new Array(Math.round((startOfDay(now) - daysStart) / DAY) + 1).fill(0);
+  const { rhythm, add: addResponse } = createRhythm(now);
   const seen = new Set();
   const counted = new Set();
   let first = Infinity;
@@ -121,10 +135,7 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
     for (const [t, model, input, cacheWrite, cacheRead, output, id] of rec.msgs) {
       if (seen.has(id)) continue;
       seen.add(id);
-      if (mine) {
-        if (t >= weekStart) week[Math.floor((startOfDay(t) - weekStart) / DAY)][new Date(t).getHours()]++;
-        if (t >= daysStart) days[Math.round((startOfDay(t) - daysStart) / DAY)]++;
-      }
+      if (mine) addResponse(t);
       if (t < since) continue;
       const tokens = input + cacheWrite + cacheRead + output;
       pa.total += tokens; pa.output += output; pa.messages++;
@@ -157,23 +168,22 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
     sources.set(src, (sources.get(src) || 0) + fileTokens);
   }
 
-  const modelList = [...models.values()].sort((a, b) => b.total - a.total);
   const top = [...models.values()].sort((a, b) => b.messages - a.messages)[0];
   return {
     generatedAt: now,
     range,
     totals,
     topModel: top ? { model: top.model, share: top.messages / totals.messages } : null,
-    models: modelList,
+    models: largestFirst([...models.values()]),
     timeline: buildTimeline(points, range, since, first, now),
-    rhythm: { weekStart, week, daysStart, days },
-    projects: [...projects.values()]
-      .map(p => ({ name: p.name, total: p.total, sessions: p.sessions.size, lastActive: p.lastActive }))
-      .sort((a, b) => b.total - a.total),
-    sources: [...sources.entries()].map(([name, total]) => ({ name, total })).sort((a, b) => b.total - a.total),
+    rhythm,
+    projects: largestFirst([...projects.values()].map(p => ({ name: p.name, total: p.total, sessions: p.sessions.size, lastActive: p.lastActive }))),
+    sources: sourceList(sources),
     perAccount,
     lastActivity,
   };
 }
 
-module.exports = { aggregate, buildTimeline, prettyModel, projectName, rangeStart, startOfBucket, startOfDay, HOUR, DAY };
+module.exports = {
+  aggregate, buildTimeline, createRhythm, largestFirst, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
+};

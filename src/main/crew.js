@@ -46,7 +46,7 @@ function liveMap(config, sessions) {
     connected: config.crew.connected,
     memoryDir: config.memory.dir || MEMORY_DIR,
     sessions: sessions.map(s => ({
-      id: s.id, agent: s.account, parent: s.parent, working: s.working, lastActivity: s.lastActivity, cwd: s.cwd,
+      id: s.id, agent: s.account, parent: s.parent, caller: s.caller, working: s.working, lastActivity: s.lastActivity, cwd: s.cwd,
       label: s.parent ? subagentType(s.file) : projectName(s.cwd), title: s.title, model: s.model ? prettyModel(s.model) : '', acts: s.acts,
     })),
     memoryEvents: recentEvents(Date.now() - FEED_MS).filter(e => e.type === 'memory').slice(-20).map(e => ({

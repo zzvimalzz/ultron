@@ -4,12 +4,27 @@ const { CLIS } = require('../../hub/cli');
 const { createScanner } = require('./scan');
 const { buildContext, attribute } = require('./attribution');
 const { aggregate } = require('./aggregate');
-const { snapshotRows } = require('./buckets');
+const { snapshotUsage } = require('./buckets');
 
 const WORKING_MS = 60 * 1000;
 // A turn that hasn't ended is still working through long tool calls, unless it went quiet this long.
 const MID_TURN_MS = 5 * 60 * 1000;
 const ACTIVE_MS = 15 * 60 * 1000;
+// How long after a `codex exec` command its session may first appear; a permission prompt can sit in between.
+const RUN_START_MS = 2 * 60 * 1000;
+const CLOCK_SLACK_MS = 5000;
+
+// Gives each Codex session the id of the Claude session that ran or resumed it, the latest one if several fit.
+function linkCallers(sessions) {
+  const calls = sessions.flatMap(s => s.codexCalls.map(([t, thread]) => ({ t, thread, id: s.id }))).sort((a, b) => b.t - a.t);
+  return sessions.map(({ codexCalls, ...s }) => {
+    if (s.provider !== 'chatgpt') return s;
+    const call = calls.find(c => (c.thread
+      ? c.thread === s.sessionId
+      : s.entrypoint === 'codex_exec' && s.started >= c.t - CLOCK_SLACK_MS && s.started - c.t <= RUN_START_MS));
+    return { ...s, caller: call?.id || null };
+  });
+}
 
 // Shared homes hold every account's sessions; an account with its own CLI home owns everything in it.
 function transcriptSources(accounts) {
@@ -39,16 +54,16 @@ function createUsage(cacheFile) {
     return aggregate(scanner.records(), ctx, accounts, options);
   }
 
-  async function rows(accounts, keyOf) {
+  async function snapshot(accounts, keyOf) {
     if (!ctx) await refresh(accounts);
-    return snapshotRows(scanner.records(), ctx, accounts, keyOf);
+    return snapshotUsage(scanner.records(), ctx, accounts, keyOf);
   }
 
   // Sessions (and Claude subagents) active within `within` ms, each with its owning account.
   function sessions(accounts, within = ACTIVE_MS) {
     if (!ctx) return [];
     const now = Date.now();
-    return Object.entries(scanner.records()).flatMap(([file, rec]) => {
+    return linkCallers(Object.entries(scanner.records()).flatMap(([file, rec]) => {
       const last = rec.blocks[rec.blocks.length - 1];
       const lastActivity = last ? last[0] + last[1] : 0;
       if (now - lastActivity > within) return [];
@@ -56,14 +71,14 @@ function createUsage(cacheFile) {
       const sub = parts.lastIndexOf('subagents');
       return [{
         id: path.basename(file).replace(/\.jsonl(\.zst)?$/, ''), sessionId: rec.sessionId, entrypoint: rec.entrypoint, parent: sub > 0 ? parts[sub - 1] : null, file,
-        provider: rec.provider, account: attribute(file, rec, ctx, accounts), cwd: rec.cwd, lastActivity,
+        provider: rec.provider, account: attribute(file, rec, ctx, accounts), cwd: rec.cwd, started: rec.blocks[0]?.[0] || 0, lastActivity,
         working: now - lastActivity < (rec.ended ? WORKING_MS : MID_TURN_MS),
-        title: rec.title, model: rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model, acts: rec.acts,
+        title: rec.title, model: rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model, acts: rec.acts, codexCalls: rec.codexCalls,
       }];
-    });
+    }));
   }
 
-  return { refresh, query, rows, sessions, ready: () => Boolean(ctx) };
+  return { refresh, query, snapshot, sessions, ready: () => Boolean(ctx) };
 }
 
-module.exports = { createUsage };
+module.exports = { createUsage, linkCallers };

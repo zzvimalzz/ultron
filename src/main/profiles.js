@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
+const { readJson } = require('../hub/files');
 
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
 const ROAMING = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
@@ -48,6 +49,12 @@ function resolveDataDir(dir) {
   const real = candidates.find(isProfile) || dir;
   resolved.set(dir, real);
   return real;
+}
+
+// Claude's own id for the signed-in account, the same on every PC: the desktop profile records it, and so does an account's own CLI home.
+function claudeAccountId({ dataDir, cliHome }) {
+  const fromProfile = dataDir && readJson(path.join(resolveDataDir(dataDir), 'config.json'), {}).lastKnownAccountUuid;
+  return fromProfile || (cliHome && readJson(path.join(cliHome, '.claude.json'), {}).oauthAccount?.accountUuid) || null;
 }
 
 // Chromium keeps `lockfile` open exclusively while the profile is in use.
@@ -100,4 +107,4 @@ async function findShortcuts(exeName) {
   }
 }
 
-module.exports = { LOCAL, ROAMING, findPackage, resolveDataDir, isRunning, profileReady, lastActivityAt, findShortcuts };
+module.exports = { LOCAL, ROAMING, findPackage, resolveDataDir, claudeAccountId, isRunning, profileReady, lastActivityAt, findShortcuts };

@@ -7,6 +7,7 @@ const path = require('path');
 const { emptyRecord, readLines } = require('../src/main/usage/parsers');
 const { createScanner } = require('../src/main/usage/scan');
 const { aggregate, prettyModel } = require('../src/main/usage/aggregate');
+const { linkCallers } = require('../src/main/usage');
 const { claudeTurn, codexRollout, jsonl, writeFixtureHome, HOUR, DAY } = require('./fixtures');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-test-'));
@@ -54,6 +55,28 @@ test('claude: recent actions, title and turn end are read from the transcript', 
   readLines(rec, 'claude', jsonl(Array.from({ length: 8 }, (_, i) => assistant(3000 + i, [{ type: 'tool_use', name: 'Grep', input: { pattern: `p${i}` } }], 'tool_use'))));
   assert.equal(rec.acts.length, 6);
   assert.equal(rec.acts[5][2], 'p7');
+});
+
+test('a claude command that runs or resumes codex is linked to that codex session', () => {
+  const t = Date.parse('2026-01-05T10:00:00Z');
+  const thread = 'f'.repeat(36);
+  const bash = (offset, command) => ({ type: 'assistant', sessionId: 's', cwd: 'x', timestamp: new Date(t + offset).toISOString(), message: { id: `m${offset}`, content: [{ type: 'tool_use', name: 'Bash', input: { command, description: 'Make an image' } }] } });
+  const rec = readLines(emptyRecord(), 'claude', jsonl([
+    bash(0, "cd site\ncodex exec -s workspace-write - <<'EOF'"),
+    bash(1000, 'codex --version && cat codex-exec.md'),
+    bash(600000, `timeout 60 codex exec resume ${thread} -`),
+  ]));
+  assert.deepEqual(rec.codexCalls, [[t, ''], [t + 600000, thread]]);
+
+  const codex = (id, started, entrypoint = 'codex_exec', sessionId = id) => ({ id, provider: 'chatgpt', entrypoint, sessionId, started, codexCalls: [] });
+  const linked = linkCallers([
+    { id: 'claude', provider: 'claude', codexCalls: rec.codexCalls },
+    codex('fresh', t + 4000),
+    codex('resumed', t - HOUR, 'Codex Desktop', thread),
+    codex('too-late', t + 5 * 60000),
+    codex('typed', t + 4000, 'codex_cli_rs'),
+  ]);
+  assert.deepEqual(linked.map(s => s.caller), [undefined, 'claude', 'claude', null, null]);
 });
 
 test('codex: tool calls inside exec, patches and task completion become actions', () => {

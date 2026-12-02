@@ -1,8 +1,9 @@
 'use strict';
-// Shares this device's usage totals with the user's own sync server and merges what the other devices shared.
+// Shares this device's usage totals and project folder names with the user's own sync server and merges what the other devices shared.
 // The server is any HTTPS service with PUT/DELETE /v1/devices/<id> that answers { devices: [...] }; it holds nothing but these snapshots.
 const crypto = require('crypto');
 const fs = require('fs');
+const { claudeAccountId } = require('./profiles');
 const { fromRows, isRow } = require('./usage/buckets');
 
 const SYNC_MS = 10 * 60 * 1000;
@@ -10,8 +11,10 @@ const FIRST_SYNC_MS = 20 * 1000;
 const TIMEOUT_MS = 20 * 1000;
 const OTHER_NAME = 'VS Code & CLI';
 
-// Accounts are matched across devices by a keyed hash of the email the account's CLI reports, so the server never sees an address.
+// Accounts are matched across devices by a keyed hash of something that identifies them, so the server never sees an address or id.
+// Claude's CLI doesn't always report an email, so its own account id comes first.
 const hmac = (token, text) => crypto.createHmac('sha256', token).update(text).digest('hex').slice(0, 32);
+const identityOf = a => (a.provider === 'claude' && claudeAccountId(a)) || a.emailHash;
 
 const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
 
@@ -33,22 +36,21 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
   const ready = () => settings().enabled && Boolean(settings().url) && hasToken();
 
   function keyOf(secret) {
-    const byId = new Map(accounts().map(a => [a.id, a]));
-    return id => {
-      const a = byId.get(id);
-      if (!a) return hmac(secret, 'other');
-      return hmac(secret, a.emailHash ? `${a.provider}:${a.emailHash}` : `${store.get().deviceId}:${a.id}`);
-    };
+    const identities = new Map(accounts().map(a => {
+      const identity = identityOf(a);
+      return [a.id, identity ? `${a.provider}:${identity}` : `${store.get().deviceId}:${a.id}`];
+    }));
+    return id => hmac(secret, identities.get(id) || 'other');
   }
 
   async function snapshot(secret) {
     const list = accounts();
     const key = keyOf(secret);
-    const rows = await usage.rows(list, key);
+    const { rows, work } = await usage.snapshot(list, key);
     const used = new Set(rows.map(r => r[1]));
     const names = Object.fromEntries(list.filter(a => used.has(key(a.id))).map(a => [key(a.id), { name: a.name, provider: a.provider, color: a.color }]));
     if (used.has(key('other'))) names[key('other')] = { name: OTHER_NAME, provider: 'claude', color: 0 };
-    return { v: 1, deviceId: store.get().deviceId, name: settings().deviceName || 'This PC', updatedAt: Date.now(), accounts: names, rows };
+    return { v: 1, deviceId: store.get().deviceId, name: settings().deviceName || 'This PC', updatedAt: Date.now(), accounts: names, rows, work };
   }
 
   async function send(method, id, body) {

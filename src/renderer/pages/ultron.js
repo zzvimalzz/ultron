@@ -100,7 +100,7 @@ function folderNode(cwd, ids, near) {
   };
 }
 
-// Accounts own sessions; sessions work in a folder and call tools; tools reach shared MCP servers, websites and memory.
+// Accounts own sessions; sessions work in a folder, call tools and hand work to each other; tools reach shared MCP servers, websites and memory.
 function buildGraph() {
   const nodes = [];
   const links = [];
@@ -137,6 +137,12 @@ function buildGraph() {
       else if (!hubs.has(hub.id)) hubs.set(hub.id, { hub, near: tool.id });
       links.push({ a: tool.id, b: hub.id, cls: `use k-${hub.kind}`, len: 95 });
     }
+  }
+  // A Claude session that handed work to Codex; a finished subagent is off the map, so its parent stands in.
+  const shown = new Set(sessions.map(s => s.id));
+  for (const s of sessions.filter(x => x.caller)) {
+    const caller = shown.has(s.caller) ? s.caller : data.sessions.find(x => x.id === s.caller)?.parent;
+    if (shown.has(caller)) links.push({ a: `s:${caller}`, b: `s:${s.id}`, cls: `talk ${s.working ? 'live' : ''}`, len: 150 });
   }
   for (const { cwd, ids, near } of folders.values()) {
     nodes.push(folderNode(cwd, ids, near));

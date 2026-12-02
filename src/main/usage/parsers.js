@@ -6,9 +6,12 @@ const DETAIL_CHARS = 140;
 // The input field that best says what a tool call is about, in order of preference.
 const DETAIL_KEYS = ['file_path', 'notebook_path', 'description', 'pattern', 'path', 'command', 'cmd', 'url', 'query', 'title', 'prompt', 'skill'];
 const ENDS = ['end_turn', 'stop_sequence', 'refusal'];
+const CALLS_KEPT = 8;
+// A shell command that hands work to Codex, and the thread it resumes if it names one.
+const CODEX_RUN = /(?:^|[\s;&|(])codex(?:\.cmd|\.exe)?\s+(?:exec|e)\b(?:\s+resume\s+([0-9a-f-]{36}))?/;
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -35,6 +38,13 @@ function addAct(rec, t, tool, detail) {
   if (last && last[0] === t && last[1] === tool && last[2] === detail) return;
   rec.acts.push([t, tool, detail]);
   if (rec.acts.length > ACTS_KEPT) rec.acts.shift();
+}
+
+function addCodexCall(rec, t, command) {
+  const run = typeof command === 'string' && command.match(CODEX_RUN);
+  if (!run) return;
+  rec.codexCalls.push([t, run[1] || '']);
+  if (rec.codexCalls.length > CALLS_KEPT) rec.codexCalls.shift();
 }
 
 function parseJson(line) {
@@ -68,8 +78,10 @@ function readClaudeLine(rec, line) {
   const m = d.message;
   if (!m) return;
   for (const block of Array.isArray(m.content) ? m.content : []) {
-    if (block.type === 'tool_use') addAct(rec, t, block.name, detailOf(block.input));
-    else if (block.type === 'text' && block.text?.trim()) addAct(rec, t, '', firstLine(block.text));
+    if (block.type === 'tool_use') {
+      addAct(rec, t, block.name, detailOf(block.input));
+      addCodexCall(rec, t, block.input?.command);
+    } else if (block.type === 'text' && block.text?.trim()) addAct(rec, t, '', firstLine(block.text));
   }
   if (m.stop_reason) rec.ended = ENDS.includes(m.stop_reason);
   if (!m.usage || !m.model || m.model === '<synthetic>') return;

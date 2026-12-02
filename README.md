@@ -52,7 +52,7 @@ One card per account, each with a pixel mascot you can dress up. A card shows wh
 
 ### Watch what your agents are doing
 
-The Ultron page is a full-window live map. Every account is a node, its sessions hang off it, and each session connects to the folder it works in. Every tool call spawns a node for two minutes, tinted by what it is: edit, run, read, search, web, MCP or agent. Calls to the same MCP server, website or the memory vault meet at one shared node, and sessions in the same folder share that folder's node.
+The Ultron page is a full-window live map. Every account is a node, its sessions hang off it, and each session connects to the folder it works in. Every tool call spawns a node for two minutes, tinted by what it is: edit, run, read, search, web, MCP or agent. Calls to the same MCP server, website or the memory vault meet at one shared node, and sessions in the same folder share that folder's node. When a Claude session runs or resumes Codex (`codex exec`), a bold line joins the two sessions, and it flows while Codex is working.
 
 <p align="center">
   <img src="docs/screenshots/map-live.png" alt="The live map with the Live panel open, listing each session's latest actions" width="900">
@@ -71,7 +71,7 @@ Tokens, token mix, top model, active time and sessions, with tokens over time, a
 
 Usage comes from the Claude Code and Codex sessions stored on this PC. Chat conversations in the apps aren't stored locally, so they aren't counted.
 
-**Several PCs?** Ultron can add up usage across devices. Each device gets its own random id and uploads only hourly and daily token totals (by account and model) to a small server you run yourself; nothing else leaves the PC. Turn it on under **Settings → Devices**, enter a device name, the server URL and a shared token, then switch **Usage** between **This device** and **All devices**. Accounts on different devices are matched by a keyed hash of the account's email, which the server never sees. The server only has to answer two requests (`PUT` and `DELETE` on `/v1/devices/<id>`, both with a bearer token); a Cloudflare Worker with KV storage does it in about 60 lines, and you host it yourself.
+**Several PCs?** Ultron can add up usage across devices. Each device gets its own random id and uploads only token totals (hourly for the last week, daily before; by account and model) and, for each project, its folder name and where it ran (desktop app, VS Code or terminal) to a small server you run yourself; no transcripts, full paths or titles leave the PC. Turn it on under **Settings → Devices**, enter a device name, the server URL and a shared token, then switch **Usage** between **This device** and **All devices**, which shows the same cards. Accounts on different devices are matched by a keyed hash of Claude's own account id or the account's email, which the server never sees. The server only has to answer two requests (`PUT` and `DELETE` on `/v1/devices/<id>`, both with a bearer token); a Cloudflare Worker with KV storage does it in about 60 lines, and you host it yourself.
 
 ### Share one memory between agents
 
@@ -145,7 +145,7 @@ Everything stays on your PC. Ultron has no server and no telemetry.
 - Usage is read from `~/.claude/projects` and `~/.codex/sessions` (and from each account's own CLI folder). Nothing is uploaded.
 - Plans and models come from asking each account's own CLI. No model call is made. A missing CLI falls back to the plan field of its credentials file; nothing else in that file is read.
 - The memory vault is plain Markdown in a folder you choose. Notes that look like secrets are refused.
-- The only requests Ultron makes itself are the update check against this repository's GitHub Releases and, if you turn on device sharing, the usage totals it sends to the server you set up. The sync token is stored encrypted with Windows' own protection, in its own file.
+- The only requests Ultron makes itself are the update check against this repository's GitHub Releases and, if you turn on device sharing, the usage totals and project folder names it sends to the server you set up. The sync token is stored encrypted with Windows' own protection, in its own file.
 - **Connect agents** edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md` and, for Claude, a `SessionStart` hook). **Disconnect** undoes it.
 
 ## Development
