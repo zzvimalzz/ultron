@@ -32,6 +32,19 @@ export function since(t) {
 
 export const date = (t, options) => new Date(t).toLocaleDateString(undefined, options);
 export const time = (t, options) => new Date(t).toLocaleTimeString(undefined, options);
+const clock = t => time(t, { timeStyle: 'short' });
+// When a limit resets: the time today, else the weekday with it.
+export const resetTime = t => (new Date(t).toDateString() === new Date().toDateString() ? clock(t) : `${date(t, { weekday: 'short' })} ${clock(t)}`);
+export const resetDate = t => `${date(t, { weekday: 'short', day: 'numeric', month: 'short' })} at ${clock(t)}`;
+
+// Time left, rounded up: 6d 4h, 2h 14m, 9m.
+export function until(t) {
+  const minutes = Math.max(1, Math.ceil((t - Date.now()) / 60000));
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor(minutes / 60) % 24;
+  return d ? `${d}d ${h}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`;
+}
+
 export const percent = share => `${Math.round(share * 100)}%`;
 export const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
 

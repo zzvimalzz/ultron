@@ -13,6 +13,8 @@ const ACTIVE_MS = 15 * 60 * 1000;
 // How long after a `codex exec` command its session may first appear; a permission prompt can sit in between.
 const RUN_START_MS = 2 * 60 * 1000;
 const CLOCK_SLACK_MS = 5000;
+// A reply this long after a limit hit shows the account is working again; closer ones were already in flight.
+const RECOVERED_MS = 60 * 1000;
 
 // Gives each Codex session the id of the Claude session that ran or resumed it, the latest one if several fit.
 function linkCallers(sessions) {
@@ -78,7 +80,21 @@ function createUsage(cacheFile) {
     }));
   }
 
-  return { refresh, query, snapshot, sessions, ready: () => Boolean(ctx) };
+  // The latest plan limit each account ran into, unless it has had a reply since.
+  function limitHits(accounts) {
+    if (!ctx) return {};
+    const hits = {};
+    const replied = {};
+    for (const [file, rec] of Object.entries(scanner.records())) {
+      if (rec.provider !== 'claude') continue;
+      const id = attribute(file, rec, ctx, accounts);
+      if (rec.limitHit && !(hits[id]?.t >= rec.limitHit.t)) hits[id] = rec.limitHit;
+      replied[id] = Math.max(replied[id] || 0, rec.msgs[rec.msgs.length - 1]?.[0] || 0);
+    }
+    return Object.fromEntries(Object.entries(hits).filter(([id, hit]) => replied[id] <= hit.t + RECOVERED_MS));
+  }
+
+  return { refresh, query, snapshot, sessions, limitHits, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers };

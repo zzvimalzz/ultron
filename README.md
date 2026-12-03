@@ -38,7 +38,7 @@ Issues and pull requests are welcome, but I may not get to them.
 
 ### Launch every account from one place
 
-One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, VS Code or browser. Ultron remembers the choice per account.
+One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, how much of its usage limits is spent, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, VS Code or browser. Ultron remembers the choice per account.
 
 <p align="center">
   <img src="docs/screenshots/accounts.png" alt="The Accounts page in the dark theme" width="49%">
@@ -46,7 +46,8 @@ One card per account, each with a pixel mascot you can dress up. A card shows wh
 </p>
 
 - **Several accounts side by side.** Every account gets its own desktop profile and CLI folder, so two Claude accounts and a Codex account can run together in the app, in the terminal and in VS Code.
-- **Plan badges.** Each account's plan (Max, Pro, Plus, Free…) is read from its own CLI without a model call and refreshed every six hours.
+- **Plan badges.** Each account's plan (Max, Pro, Plus, Free…) is read from its own CLI without a model call and refreshed every five minutes.
+- **Usage limits.** A bar for each limit window (5-hour and weekly) shows how close the account is, turning amber at 75% and red at 90%, with the reset time. Once a limit is used up the card shows **Paused**, the reset date and the time left. Percentages need the account's CLI to be signed in (**Sign in** on the card; accounts that shared one CLI folder get their own as you do, including after updating from an older version); without that, Claude cards still pause when a Claude Code session on this PC is refused for a used-up limit.
 - **Model and effort.** Pick a model and effort from the account's own CLI list. The terminal opens with your choice.
 - **Gemini and Grok** are launch-only: they open in your browser, with no plan badge and no place on the map.
 
@@ -136,14 +137,14 @@ npm run package        # writes dist/Ultron-Setup-<version>.exe
 | **Connect agents** on the Ultron page | Share memory and messages between Claude Code and Codex |
 | **Settings** | Name, theme, minimize after opening, setup, memory folder and tidying, updates |
 
-**What Ultron can't see.** Chat conversations, because only Claude Code and Codex sessions are stored on your PC. And free plans' limits and usage: a free account can be launched and counted, but it can't run the memory curator.
+**What Ultron can't see.** Chat conversations, because only Claude Code and Codex sessions are stored on your PC. A free account can be launched and counted, but it can't run the memory curator.
 
 ## Privacy
 
 Everything stays on your PC. Ultron has no server and no telemetry.
 
 - Usage is read from `~/.claude/projects` and `~/.codex/sessions` (and from each account's own CLI folder). Nothing is uploaded.
-- Plans and models come from asking each account's own CLI. No model call is made. A missing CLI falls back to the plan field of its credentials file; nothing else in that file is read.
+- Plans, models and usage limits come from asking each account's own CLI. No model call is made. A missing CLI falls back to the plan field of its credentials file; nothing else in that file is read.
 - The memory vault is plain Markdown in a folder you choose. Notes that look like secrets are refused.
 - The only requests Ultron makes itself are the update check against this repository's GitHub Releases and, if you turn on device sharing, the usage totals and project folder names it sends to the server you set up. The sync token is stored encrypted with Windows' own protection, in its own file.
 - **Connect agents** edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md` and, for Claude, a `SessionStart` hook). **Disconnect** undoes it.

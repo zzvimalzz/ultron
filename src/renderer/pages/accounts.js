@@ -2,7 +2,8 @@ import { $, $$, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { ICONS, badge, button, flip, phase, tip, toast } from '../lib/ui.js';
-import { api, state, accountById, loadTargets, toastError } from '../lib/state.js';
+import { api, state, accountById, loadTargets, signIn, toastError } from '../lib/state.js';
+import { limitsStrip } from '../lib/limits.js';
 import { planBadge, planChoices } from '../lib/plan.js';
 import { openEditor } from './editor.js';
 
@@ -40,15 +41,17 @@ function card(account, index) {
   const needsSignIn = target?.cli && live.signedIn === false;
   const meta = (label, value) => `<div><div class="k">${label}</div><div class="v">${value}</div></div>`;
   const counted = live.tokens !== undefined;
-  const status = live.working ? ['busy', 'Working'] : live.running ? ['on', 'Running'] : ['', 'Not running'];
+  const paused = Boolean(live.limits?.paused);
+  const status = paused ? ['paused', 'Paused'] : live.working ? ['busy', 'Working'] : live.running ? ['on', 'Running'] : ['', 'Not running'];
+  const face = paused ? { ...account, mascot: { ...account.mascot, eyes: 'sleepy' } } : account;
   return `
-    <div class="acct ${live.working ? 'working' : ''}" role="button" tabindex="0" draggable="true" data-flip="${account.id}" data-account="${account.id}" aria-label="Open ${esc(account.name)}" style="${phase(index)}">
+    <div class="acct ${paused ? 'paused' : live.working ? 'working' : ''}" role="button" tabindex="0" draggable="true" data-flip="${account.id}" data-account="${account.id}" aria-label="Open ${esc(account.name)}" style="${phase(index)}">
       <div class="acct-hero" style="--account:${hex}">
         <span class="status ${status[0]}"><i></i>${status[1]}</span>
         <button class="icon-btn acct-edit" data-edit="${account.id}" aria-label="Customize ${esc(account.name)}">${ICONS.edit}</button>
         <span class="floor"></span>
-        <span class="mascot-wrap">${mascotSVG(account, 128)}</span>
-        ${live.working ? '<span class="think"><i></i><i></i><i></i></span>' : ''}
+        <span class="mascot-wrap">${mascotSVG(face, 128)}</span>
+        ${live.working && !paused ? '<span class="think"><i></i><i></i><i></i></span>' : ''}
         ${index < 9 ? `<span class="acct-key">${index + 1}</span>` : ''}
       </div>
       <div class="acct-body">
@@ -63,6 +66,7 @@ function card(account, index) {
             ${menuFor === account.id ? openWithMenu(account) : ''}
           </div>`}
         </div>
+        ${limitsStrip(live, { canSignIn: !needsSignIn })}
         <div class="acct-meta">
           ${meta('Last opened', live.lastOpened === undefined ? '—' : live.running ? 'Now' : fmt.ago(live.lastOpened))}
           ${meta('Tokens · 24h', counted ? fmt.tokens(live.tokens) : '—')}
@@ -152,7 +156,7 @@ export function mount(el) {
     launch(btn.closest('[data-account]').dataset.account, btn.dataset.openWith);
   });
   on(root, 'click', '[data-sign-in]', async btn => {
-    try { await api.signIn(btn.closest('[data-account]').dataset.account, 'cli'); } catch (err) { toastError(err); }
+    try { await signIn(btn.closest('[data-account]').dataset.account, 'cli'); } catch (err) { toastError(err); }
   });
   on(root, 'click', '[data-plan-ask]', btn => {
     const id = btn.closest('[data-account]').dataset.account;

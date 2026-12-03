@@ -8,9 +8,9 @@ const path = require('path');
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-detect-'));
 Object.assign(process.env, { HOME: TEMP, USERPROFILE: TEMP, LOCALAPPDATA: path.join(TEMP, 'Local'), APPDATA: path.join(TEMP, 'Roaming') });
 
-const { parseClaudeInit, parseCodexReplies, tierOf } = require('../src/hub/cli');
+const { parseClaudeInit, parseClaudeUsage, parseCodexReplies, tierOf } = require('../src/hub/cli');
 const { effectiveTier, eligible } = require('../src/main/crew');
-const { healAccount } = require('../src/main/detect');
+const { healAccount, merge } = require('../src/main/detect');
 
 test('parseClaudeInit reads the plan and each model with its effort levels', () => {
   const reply = {
@@ -37,7 +37,7 @@ test('parseClaudeInit reads the plan and each model with its effort levels', () 
   });
 });
 
-test('parseCodexReplies joins model pages, drops hidden models and reads the first limit window', () => {
+test('parseCodexReplies joins model pages, drops hidden models and reads both limit windows', () => {
   const effort = reasoningEffort => ({ reasoningEffort });
   const found = parseCodexReplies({
     modelPages: [
@@ -45,7 +45,7 @@ test('parseCodexReplies joins model pages, drops hidden models and reads the fir
       { data: [{ model: 'gpt-b', displayName: 'B', description: 'Fast' }] },
     ],
     account: { account: { planType: 'free', email: 'someone@example.com' } },
-    rateLimits: { rateLimits: { primary: { usedPercent: 11, resetsAt: 1800000000 } } },
+    rateLimits: { rateLimits: { primary: { usedPercent: 11, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1800500000 } } },
   });
   assert.strictEqual(found.plan, 'free');
   assert.strictEqual(found.email, 'someone@example.com');
@@ -53,7 +53,7 @@ test('parseCodexReplies joins model pages, drops hidden models and reads the fir
   assert.deepStrictEqual(found.models.map(m => m.id), ['', 'gpt-a', 'gpt-b']);
   assert.deepStrictEqual(found.models[1].efforts, ['low', 'high']);
   assert.deepStrictEqual(found.models[0], { id: '', label: 'Default', description: '', efforts: ['low', 'high'] });
-  assert.deepStrictEqual(found.limits, { usedPercent: 11, resetsAt: 1800000000 });
+  assert.deepStrictEqual(found.limits, { windows: [{ minutes: 300, percent: 11, resetsAt: 1800000000000 }, { minutes: 10080, percent: 40, resetsAt: 1800500000000 }] });
 });
 
 test('plan names map to tiers, and anything unrecognised is unknown', () => {

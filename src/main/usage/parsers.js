@@ -1,4 +1,5 @@
 'use strict';
+const { CLAUDE_WINDOWS } = require('../../hub/cli');
 
 const IDLE_GAP_MS = 5 * 60 * 1000;
 const ACTS_KEPT = 6;
@@ -11,7 +12,7 @@ const CALLS_KEPT = 8;
 const CODEX_RUN = /(?:^|[\s;&|(])codex(?:\.cmd|\.exe)?\s+(?:exec|e)\b(?:\s+resume\s+([0-9a-f-]{36}))?/;
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], limitHit: null, ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -47,6 +48,12 @@ function addCodexCall(rec, t, command) {
   if (rec.codexCalls.length > CALLS_KEPT) rec.codexCalls.shift();
 }
 
+// A reply refused for a used-up plan window, as { t, minutes, resetsAt }.
+function addLimitHit(rec, t, quota) {
+  const minutes = CLAUDE_WINDOWS[quota?.rateLimitType];
+  if (quota?.status === 'rejected' && minutes) rec.limitHit = { t, minutes, resetsAt: quota.resetsAt * 1000 };
+}
+
 function parseJson(line) {
   if (line.charCodeAt(0) !== 123) return null;
   try { return JSON.parse(line); } catch { return null; }
@@ -75,6 +82,7 @@ function readClaudeLine(rec, line) {
   const t = Date.parse(d.timestamp);
   if (Number.isNaN(t)) return;
   addActivity(rec, t);
+  addLimitHit(rec, t, d.quotaLimits);
   const m = d.message;
   if (!m) return;
   for (const block of Array.isArray(m.content) ? m.content : []) {

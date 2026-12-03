@@ -137,6 +137,7 @@ button, input { -webkit-app-region: no-drag; }
 .foot-row .name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .foot-row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); }
 .foot-row .dot.on { background: var(--good); }
+.foot-row .dot.paused { background: var(--warn); }
 
 /* Main */
 .main { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -265,6 +266,9 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .status i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); }
 .status.on i { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
 .status.busy { color: var(--text); }
+.status.paused { color: var(--warn); }
+.status.paused i { background: var(--warn); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent); }
+.acct.paused .mascot-wrap { filter: saturate(.3); opacity: .75; }
 .status.busy i, .foot-row .dot.busy { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .acct-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-4); min-height: 300px; border: 1.5px dashed var(--border-strong); border-radius: var(--r-lg); background: transparent; color: var(--text-2); font-weight: 500; cursor: pointer; transition: border-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); }
 .acct-empty:hover { border-color: var(--accent); color: var(--text); }
@@ -305,6 +309,26 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .split-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .split-more:hover { background: var(--hover); }
 .acct-action { margin-left: auto; flex: none; }
+.limits { display: grid; align-items: center; min-height: 67px; margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+.meters { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--sp-5); }
+.meter { --fill: color-mix(in srgb, var(--text) 55%, transparent); font: 500 var(--fs-caption)/var(--lh-caption) var(--font); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.meter.warm { --fill: var(--warn); }
+.meter.hot { --fill: var(--danger); }
+.meter-top { display: flex; justify-content: space-between; align-items: baseline; gap: var(--sp-2); color: var(--text-2); }
+.meter-top b { color: var(--text); font: 600 var(--fs-small)/var(--lh-caption) var(--font); }
+.meter.warm .meter-top b, .meter.hot .meter-top b { color: var(--fill); }
+.meter-track { height: 4px; margin: 7px 0 5px; border-radius: var(--r-pill); background: var(--active); overflow: hidden; }
+.meter-track i { display: block; height: 100%; border-radius: inherit; background: var(--fill); }
+.meter-foot { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.paused-panel { display: flex; align-items: center; gap: var(--sp-3); min-height: 48px; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: color-mix(in srgb, var(--warn) 11%, transparent); font: 500 var(--fs-caption)/var(--lh-caption) var(--font); }
+.paused-panel svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--warn); stroke-width: 2.2; stroke-linecap: round; }
+.paused-panel div { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.paused-panel b { font-weight: 600; font-size: var(--fs-small); }
+.paused-panel span { color: var(--text-2); }
+.paused-panel em { flex: none; font: 600 var(--fs-small)/1 var(--font); font-style: normal; color: var(--warn); font-variant-numeric: tabular-nums; }
+.limits-note { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); font-size: var(--fs-caption); color: var(--text-3); }
+.link { border: 0; padding: 0; background: transparent; color: var(--accent); font: 600 var(--fs-caption)/var(--lh-caption) var(--font); cursor: pointer; }
+.link:hover { text-decoration: underline; }
 .acct-meta { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--border); }
 .acct-meta .k { font: 500 var(--fs-caption)/var(--lh-caption) var(--font); color: var(--text-3); }
 .acct-meta .v { font: 600 var(--fs-small)/var(--lh-small) var(--font); font-variant-numeric: tabular-nums; margin-top: 2px; }

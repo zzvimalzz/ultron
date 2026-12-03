@@ -72,6 +72,9 @@ function spawnCli(file, args, options = {}) {
 
 const DETECT_TIMEOUT_MS = 25000;
 
+// Claude's names for the two plan windows, as the length in minutes that Codex reports directly.
+const CLAUDE_WINDOWS = { five_hour: 300, seven_day: 10080 };
+
 // First hit wins; anything unmatched is 'unknown'.
 const TIERS = {
   claude: [[/free/i, 'free'], [/team|enterprise/i, 'team'], [/pro|max|paid/i, 'paid']],
@@ -133,6 +136,24 @@ function parseClaudeInit(message) {
   return { plan, email: body.account?.email || null, tier: tierOf('claude', plan), models, limits: null };
 }
 
+// The get_usage control response, or its inner response. Null when plan limits don't apply (signed out, API key);
+// no windows when they apply but couldn't be fetched.
+function parseClaudeUsage(message) {
+  const body = message.response?.response || message.response || message;
+  if (!body.rate_limits_available) return null;
+  const windows = Object.entries(CLAUDE_WINDOWS).flatMap(([name, minutes]) => {
+    const found = body.rate_limits?.[name];
+    return found?.utilization == null ? [] : [{ minutes, percent: found.utilization, resetsAt: Date.parse(found.resets_at) || 0 }];
+  });
+  return { windows };
+}
+
+function parseCodexLimits(rateLimits) {
+  const windows = [rateLimits?.rateLimits?.primary, rateLimits?.rateLimits?.secondary].filter(Boolean)
+    .map(w => ({ minutes: w.windowDurationMins, percent: w.usedPercent, resetsAt: (w.resetsAt || 0) * 1000 }));
+  return { windows };
+}
+
 // `replies` holds the JSON-RPC results: modelPages (one per model/list page), account and rateLimits.
 function parseCodexReplies({ modelPages = [], account, rateLimits }) {
   const plan = account?.account?.planType || null;
@@ -141,16 +162,24 @@ function parseCodexReplies({ modelPages = [], account, rateLimits }) {
     id: m.model || m.id, label: m.displayName, description: m.description || '', efforts: (m.supportedReasoningEfforts || []).map(e => e.reasoningEffort),
   }));
   const models = withDefault(listed, listed[Math.max(0, shown.findIndex(m => m.isDefault))]);
-  const primary = rateLimits?.rateLimits?.primary;
-  return { plan, email: account?.account?.email || null, tier: tierOf('chatgpt', plan), models, limits: primary ? { usedPercent: primary.usedPercent, resetsAt: primary.resetsAt } : null };
+  return { plan, email: account?.account?.email || null, tier: tierOf('chatgpt', plan), models, limits: parseCodexLimits(rateLimits) };
 }
 
 async function detectClaude(account) {
-  const reply = await converse(account, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {
-    start: send => send({ type: 'control_request', request_id: '1', request: { subtype: 'initialize' } }),
-    onMessage: message => (message.type === 'control_response' ? message : undefined),
+  const ask = (send, id, request) => send({ type: 'control_request', request_id: id, request });
+  let init;
+  const usage = await converse(account, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'], {
+    start: send => ask(send, '1', { subtype: 'initialize' }),
+    onMessage: (message, send) => {
+      if (message.type !== 'control_response') return undefined;
+      if (init) return message;
+      init = message;
+      // skip_behaviors leaves out a transcript analysis Ultron has no use for.
+      ask(send, '2', { subtype: 'get_usage', skip_behaviors: true });
+      return undefined;
+    },
   });
-  return parseClaudeInit(reply);
+  return { ...parseClaudeInit(init), limits: parseClaudeUsage(usage) };
 }
 
 async function detectCodex(account, { version = '0' } = {}) {
@@ -188,6 +217,11 @@ const OFFLINE_PLANS = {
   chatgpt: credentials => JSON.parse(Buffer.from(credentials.tokens.id_token.split('.')[1], 'base64url').toString())['https://api.openai.com/auth']?.chatgpt_plan_type,
 };
 
+// Changes when a login rewrites the credentials file, which is only ever stat'ed.
+function signInStamp(account) {
+  try { return fs.lstatSync(path.join(homeOf(account), CLIS[account.provider].credentials)).mtimeMs; } catch { return 0; }
+}
+
 function offlinePlan(account) {
   try {
     const file = path.join(homeOf(account), CLIS[account.provider].credentials);
@@ -208,4 +242,4 @@ async function detect(account, options) {
   }
 }
 
-module.exports = { CLIS, exists, which, homeOf, cliEnv, signedIn, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseCodexReplies, detect };
+module.exports = { CLIS, CLAUDE_WINDOWS, exists, which, homeOf, cliEnv, signedIn, signInStamp, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseClaudeUsage, parseCodexReplies, detect };

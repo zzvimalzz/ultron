@@ -12,6 +12,7 @@ const { createUsage } = require('./usage');
 const { connectAgents } = require('./agents');
 const crew = require('./crew');
 const { createDetection } = require('./detect');
+const { limitsView, limitsNote } = require('./limits');
 const memory = require('../hub/memory');
 const { MEMORY_DIR, recentEvents } = require('../hub/files');
 const { createCurator } = require('./curator');
@@ -77,6 +78,7 @@ async function overview() {
   const accounts = usageAccounts();
   const day = usage.ready() ? await usage.query(accounts, { range: '24h' }) : null;
   const sessions = usage.sessions(accounts);
+  const hits = usage.limitHits(accounts);
   return Object.fromEntries(accounts.map(a => {
     const running = isRunning(a.dataDir);
     const used = day && (day.perAccount[a.id] || { total: 0, activeMs: 0 });
@@ -84,8 +86,12 @@ async function overview() {
     const lastOpened = running ? Date.now() : Math.max(a.lastOpened || 0, lastActivityAt(a.dataDir), day ? day.lastActivity[a.id] || 0 : 0);
     const detected = detection.tierOf(a);
     const answered = detected === 'unknown' && Boolean(a.planAnswer);
+    const reported = detection.limitsOf(a.id);
+    const limits = limitsView(reported, hits[a.id]);
+    const authed = signedIn(a);
     return [a.id, {
-      running, working, lastOpened, signedIn: signedIn(a), launchOnly: isLaunchOnly(a.provider), tokens: used?.total, activeMs: used?.activeMs,
+      limits, limitsNote: limits ? '' : limitsNote(authed ? detection.stateOf(a.id) : 'signed-out', reported),
+      running, working, lastOpened, signedIn: authed, launchOnly: isLaunchOnly(a.provider), tokens: used?.total, activeMs: used?.activeMs,
       plan: answered ? a.planAnswer : detection.planOf(a), tier: crew.effectiveTier(a, detected), eligible: crew.eligible(a, detected),
       answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a),
     }];
@@ -102,7 +108,7 @@ function startLiveUpdates() {
     const changed = await usage.refresh(accounts);
     const view = await overview();
     if (store.get().crew.connected) crew.publish(store.get(), view, usage.sessions(accounts));
-    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}`).join()}|${crew.eventsSize()}`;
+    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
     lastStatus = status;
     setTimeout(tick, LIVE_INTERVAL_MS);
@@ -126,7 +132,10 @@ function registerIpc() {
   ipcMain.handle('accounts:detect', async id => { await detection.refreshOne(id); return overview(); });
   ipcMain.handle('accounts:models', (_e, id) => detection.models(id));
   ipcMain.handle('accounts:installs', installs);
-  ipcMain.handle('accounts:signIn', (_e, id, part) => signIn(accountOf(id), part, store.get().accounts));
+  ipcMain.handle('accounts:signIn', (_e, id, part) => {
+    if (part === 'cli' && store.separateHome(id) && store.get().crew.connected) connectAgents(store.get().accounts, true, vaultDir());
+    return signIn(accountOf(id), part, store.get().accounts);
+  });
   ipcMain.handle('accounts:status', (_e, id) => {
     const account = accountOf(id);
     return { cli: signedIn(account), desktop: profileReady(account.dataDir) };

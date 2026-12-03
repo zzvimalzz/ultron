@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const { LOCAL, ROAMING, findShortcuts, resolveDataDir } = require('./profiles');
 const { PROVIDERS, isInstalled, isLaunchOnly } = require('./targets');
 const { HUB_DIR } = require('../hub/files');
+const { needsOwnHome } = require('./limits');
 
 const VERSION = 10;
 const HOMES_DIR = path.join(HUB_DIR, 'homes');
@@ -143,6 +144,13 @@ function createStore(file) {
       config.accounts = [...ordered, ...config.accounts.filter(a => !ordered.includes(a))];
       save();
       return config;
+    },
+    // Moves an account that needs its own CLI folder before it signs in. Returns whether it moved.
+    separateHome(id) {
+      const account = config.accounts.find(a => a.id === id);
+      if (isLaunchOnly(account.provider) || !needsOwnHome(account, config.accounts)) return false;
+      this.update({ accounts: config.accounts.map(a => (a.id === id ? { ...a, cliHome: path.join(HOMES_DIR, id) } : a)) });
+      return true;
     },
     updateAccount(id, patch) {
       config.accounts = config.accounts.map(a => (a.id === id ? { ...a, ...patch } : a));

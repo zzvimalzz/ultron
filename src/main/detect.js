@@ -1,8 +1,11 @@
 'use strict';
 const crypto = require('crypto');
-const { detect, signedIn } = require('../hub/cli');
+const { detect, signedIn, signInStamp } = require('../hub/cli');
+const { attributeLimits } = require('./limits');
 
-const REFRESH_MS = 6 * 3600 * 1000;
+// Usage limits move while an account works, so checks are frequent; none of them calls a model.
+const REFRESH_MS = 5 * 60 * 1000;
+const CHECK_MS = 60 * 1000;
 const STARTUP_DELAY_MS = 5000;
 
 // A saved model or effort the account's CLI no longer offers goes back to the CLI default.
@@ -15,7 +18,15 @@ function healAccount(account, models) {
   return model === account.model && effort === account.effort ? null : { model, effort, modelReset: !known };
 }
 
-// Plans and model lists come from each account's own CLI. Results live in memory; the config keeps only the
+// A failed check keeps what the last good one found.
+function merge(previous, found) {
+  if (!previous) return found;
+  if (found.state === 'error') return { ...previous, state: 'error', checkedAt: found.checkedAt };
+  const lost = found.limits && !found.limits.otherLogin && !found.limits.windows.length && previous.limits?.windows.length;
+  return lost ? { ...found, limits: previous.limits } : found;
+}
+
+// Plans, model lists and usage limits come from each account's own CLI. Results live in memory; the config keeps only the
 // last plan label and tier so badges show at once on the next start.
 function createDetection({ store, version, onChange, onReset }) {
   const results = new Map();
@@ -41,9 +52,11 @@ function createDetection({ store, version, onChange, onReset }) {
       const account = store.get().accounts.find(a => a.id === id);
       if (!account) return null;
       const found = await detect(account, { version });
-      results.set(id, found);
+      if (found.limits) found.limits = attributeLimits({ ...found.limits, checkedAt: found.checkedAt }, account, store.get().accounts);
+      const result = { ...merge(results.get(id), found), stamp: signInStamp(account) };
+      results.set(id, result);
       persist(account, found);
-      return found;
+      return result;
     }).finally(() => { inflight.delete(id); onChange(); });
     inflight.set(id, job);
     chain = job.catch(() => {});
@@ -51,7 +64,11 @@ function createDetection({ store, version, onChange, onReset }) {
     return job;
   }
 
-  const stale = id => !results.has(id) || Date.now() - results.get(id).checkedAt > REFRESH_MS;
+  function stale(id) {
+    const found = results.get(id);
+    if (!found || Date.now() - found.checkedAt > REFRESH_MS) return true;
+    return Boolean(found.limits?.windows.some(w => w.resetsAt > found.checkedAt && w.resetsAt <= Date.now()));
+  }
 
   const refresh = () => Promise.all(store.get().accounts.filter(a => signedIn(a) && stale(a.id)).map(a => refreshOne(a.id)));
 
@@ -59,13 +76,13 @@ function createDetection({ store, version, onChange, onReset }) {
   function watchSignIn(accounts) {
     for (const account of accounts) {
       if (!signedIn(account)) results.delete(account.id);
-      else if (started && !results.has(account.id)) refreshOne(account.id);
+      else if (started && results.get(account.id)?.stamp !== signInStamp(account)) refreshOne(account.id);
     }
   }
 
   function start() {
     setTimeout(() => { started = true; refresh(); }, STARTUP_DELAY_MS);
-    setInterval(refresh, REFRESH_MS);
+    setInterval(refresh, CHECK_MS);
   }
 
   const tierOf = account => {
@@ -79,6 +96,7 @@ function createDetection({ store, version, onChange, onReset }) {
     checkedAt: account => results.get(account.id)?.checkedAt || account.plan?.checkedAt || 0,
     detecting: id => inflight.has(id),
     stateOf: id => results.get(id)?.state || '',
+    limitsOf: id => results.get(id)?.limits || null,
     models: async id => {
       const found = results.get(id) || await refreshOne(id);
       return { models: found?.models || [], checkedAt: found?.checkedAt || 0 };
@@ -86,4 +104,4 @@ function createDetection({ store, version, onChange, onReset }) {
   };
 }
 
-module.exports = { createDetection, healAccount };
+module.exports = { createDetection, healAccount, merge };

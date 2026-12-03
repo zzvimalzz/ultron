@@ -3,7 +3,7 @@ import { ACCESSORIES, COLORS, EYES, colorHex, mascotSVG } from '../lib/mascots.j
 import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer } from '../lib/ui.js';
 import { detectNote, planBadge, planChoices } from '../lib/plan.js';
 import { ago } from '../lib/format.js';
-import { api, state, accountById, loadModels, loadTargets, saveConfig, toastError } from '../lib/state.js';
+import { api, state, accountById, loadModels, loadTargets, saveConfig, signIn, toastError } from '../lib/state.js';
 
 let onSaved = () => {};
 export const setEditorListener = fn => { onSaved = fn; };
@@ -131,7 +131,7 @@ export function mount() {
     updateDrawer(drawerBody(accountById(editingId)));
   });
   on(drawer, 'click', '[data-sign-in]', async () => {
-    try { await api.signIn(editingId, 'cli'); } catch (err) { toastError(err); }
+    try { await signIn(editingId, 'cli'); } catch (err) { toastError(err); }
   });
   onSelect(drawer, 'model', model => {
     const efforts = state.models[editingId].find(m => m.id === model).efforts;

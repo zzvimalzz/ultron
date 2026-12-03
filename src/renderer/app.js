@@ -47,7 +47,7 @@ function renderSidebar() {
     <div class="foot-row" title="${esc(a.name)}" style="${phase(i)}">
       <span class="mini" style="--account:${colorHex(a.color)}">${mascotSVG(a, 18)}</span>
       <span class="name">${esc(a.name)}</span>
-      <span class="dot ${live.working ? 'busy' : live.running ? 'on' : ''}"></span>
+      <span class="dot ${live.limits?.paused ? 'paused' : live.working ? 'busy' : live.running ? 'on' : ''}"></span>
     </div>`;
   }).join('');
 }

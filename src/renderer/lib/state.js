@@ -30,10 +30,16 @@ export async function saveConfig(patch) {
   return state.config;
 }
 
+// The first sign-in of an account sharing a CLI folder moves it to its own, so the config is read again.
+export async function signIn(id, part) {
+  await api.signIn(id, part);
+  state.config = await api.getConfig();
+}
+
 // Plain words plus the one action that fixes it: a missing app opens setup, a signed-out account starts its sign-in.
 export function toastError(err, accountId) {
   const text = errorText(err);
   const action = /isn't installed$/.test(text) ? { label: 'Install', run: () => document.dispatchEvent(new Event('opensetup')) }
-    : text === 'Not signed in' && accountId ? { label: 'Sign in', run: () => api.signIn(accountId, 'cli').catch(toastError) } : null;
+    : text === 'Not signed in' && accountId ? { label: 'Sign in', run: () => signIn(accountId, 'cli').catch(toastError) } : null;
   toast(text, { kind: 'error', action });
 }
