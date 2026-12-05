@@ -88,13 +88,13 @@ function writeNodeLauncher() {
 
 const memoryBlock = vault => `<!-- Ultron memory -->\n## Memory\nThis device's memory vault is \`${vault}\`. At the start of every task read \`MEMORY.md\`, \`INDEX.md\` and only the relevant linked files (or call the ultron-hub \`context\` tool). Before finishing substantive work, follow \`PROTOCOL.md\`: record outcomes, decisions and open loops.\n<!-- /Ultron memory -->\n`;
 
-// The block is replaced between its markers. A file the user wrote that already names the vault is left alone.
+// The block is replaced between its markers. A file where the user's own text already names the vault gets no block,
+// so one left over from another folder is removed.
 function setMemoryBlock(home, provider, vault) {
   const file = path.join(home, CLIS[provider].instructions);
   const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const outside = before.replace(BLOCK, '');
-  if (vault && outside.toLowerCase().includes(vault.toLowerCase())) return;
-  if (!vault) {
+  if (!vault || outside.toLowerCase().includes(vault.toLowerCase())) {
     if (outside === before) return;
     if (outside.trim()) fs.writeFileSync(file, outside); else fs.rmSync(file);
     return;

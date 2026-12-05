@@ -252,6 +252,13 @@ test('the memory block is inserted, replaced and removed without touching the us
   fs.writeFileSync(path.join(own, 'CLAUDE.md'), `Vault lives at ${vault}\n`);
   setMemoryBlock(own, 'claude', vault);
   assert.strictEqual(fs.readFileSync(path.join(own, 'CLAUDE.md'), 'utf8'), `Vault lives at ${vault}\n`);
+
+  const moved = dir('moved-home');
+  const text = `Vault lives at ${vault}\n`;
+  fs.writeFileSync(path.join(moved, 'CLAUDE.md'), text);
+  setMemoryBlock(moved, 'claude', path.join(TEMP, 'vault-default'));
+  setMemoryBlock(moved, 'claude', vault);
+  assert.strictEqual(fs.readFileSync(path.join(moved, 'CLAUDE.md'), 'utf8'), text);
 });
 
 test('the SessionStart hook is merged beside other hooks and removed alone', () => {

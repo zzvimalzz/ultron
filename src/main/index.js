@@ -155,6 +155,7 @@ function registerIpc() {
   });
   ipcMain.handle('window:fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
   ipcMain.handle('crew:connect', (_e, connected) => {
+    if (connected) memory.ensureVault(vaultDir());
     connectAgents(store.get().accounts, connected, vaultDir());
     return store.update({ crew: { ...store.get().crew, connected } });
   });
@@ -216,7 +217,8 @@ app.whenReady().then(async () => {
   if (store.get().crew.connected) {
     try { connectAgents(store.get().accounts, true, vaultDir()); } catch (err) { console.error('Connecting agents failed:', err.message); }
   }
-  memory.ensureVault(vaultDir());
+  // Not before setup: the user may be about to choose their own folder, and then the default one is never used.
+  if (store.get().setupDone) memory.ensureVault(vaultDir());
   curator = createCurator({
     store, usage, vault: vaultDir, accounts: usageAccounts, eligible: id => { const a = store.get().accounts.find(x => x.id === id); return crew.eligible(a, detection.tierOf(a)); },
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
