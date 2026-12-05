@@ -28,6 +28,7 @@ test('ensureVault fills an empty folder with the skeleton and its own path', () 
   for (const file of SKELETON_FILES) assert.ok(exists(vault, file), file);
   assert.match(read(vault, 'AGENTS.md'), new RegExp(vault.replace(/\\/g, '\\\\').replace(/[.*+?^${}()|[\]]/g, '\\$&')));
   assert.match(read(vault, 'MEMORY.md'), new RegExp(`Last reviewed: ${today}`));
+  assert.strictEqual(memory.lastReviewed(vault), today);
   assert.ok(!read(vault, 'AGENTS.md').includes('{{'));
 });
 

@@ -342,7 +342,7 @@ function drop(vault, item) {
 }
 
 // The date in MEMORY.md's "Last reviewed" line.
-const lastReviewed = vault => /^Last reviewed: (S+)/m.exec(read(vault, 'MEMORY.md') || '')?.[1] || '';
+const lastReviewed = vault => /^Last reviewed: (\S+)/m.exec(read(vault, 'MEMORY.md') || '')?.[1] || '';
 
 module.exports = {
   MEMORY_SECTIONS, lastReviewed, isVault, ensureVault, projectFor, context, recall, remember, update, forget, pending, confirm, reject, keep, drop, scanSecrets, mdFiles, titleOf,

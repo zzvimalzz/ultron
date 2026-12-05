@@ -82,6 +82,8 @@ Usage comes from the Claude Code and Codex sessions stored on this PC. Chat conv
   <img src="docs/screenshots/memory.png" alt="The Memory tab: notes to confirm, the inbox and recent changes" width="900">
 </p>
 
+**Obsidian (optional).** If you use Obsidian, link a vault under **Settings → Memory → Obsidian vault**: Ultron offers the vaults Obsidian already knows, or you can browse to one. Connected agents can then search, read and save its Markdown notes. An edit based on an old read is refused, and the version a save replaces is kept in `.ultron\obsidian-history`. The map gains an **Obsidian** node that agents' note reads and writes link to, and an **Obsidian** tab lists the notes (click one to read it, or open it in Obsidian) beside what the agents did with them in the last seven days. Memory stays the place for sessions and project state.
+
 Connecting also installs the `kiss` and `repo-structure` skills for each agent. **Disconnect** removes everything it added. **Keep memory tidy** lets a chosen account write sessions up after they end and review the vault weekly.
 
 ## Install

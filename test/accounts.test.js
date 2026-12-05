@@ -117,7 +117,7 @@ test('Gemini and Grok are launch-only: web target only, no CLI home, never in th
   publish(config, {}, []);
   const published = JSON.parse(fs.readFileSync(path.join(TEMP, '.ultron', 'crew.json'), 'utf8'));
   assert.deepStrictEqual(published.agents.map(a => a.id), ['claude-1']);
-  assert.deepStrictEqual(liveMap(config, []), { connected: false, memoryDir: TEMP, sessions: [], memoryEvents: [] });
+  assert.deepStrictEqual(liveMap(config, []), { connected: false, obsidian: null, memoryDir: TEMP, sessions: [], memoryEvents: [] });
 });
 
 test('migrate gives a launch-only account the web target', () => {

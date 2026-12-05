@@ -1,7 +1,6 @@
 import { $, esc, on } from '../lib/dom.js';
-import * as fmt from '../lib/format.js';
-import { colorHex, mascotSVG } from '../lib/mascots.js';
-import { ICONS, badge, button, errorText, flip, tip, toast } from '../lib/ui.js';
+import { feedRows } from '../lib/feed.js';
+import { ICONS, badge, button, errorText, flip, iconButton, toast } from '../lib/ui.js';
 import { api, state } from '../lib/state.js';
 
 const SEARCH_MS = 200;
@@ -27,8 +26,6 @@ function row(list, item, actions) {
     + `<div class="x">${esc(bodyOf(item.text))}<div class="src">${esc([item.file, sourceOf(item.text)].filter(Boolean).join(' · '))}</div></div>${actions}</div>`;
 }
 
-const iconButton = (attrs, icon, label) => `<button class="icon-btn" ${attrs} aria-label="${label}" data-tip="${tip(label)}">${icon}</button>`;
-
 function keepMenu(item) {
   return `<span class="plan-wrap">${button('Keep', { kind: 'sm', attrs: 'data-keep' })}${keepFor === itemKey(item)
     ? `<div class="menu" role="menu">${state.info.sections.map(s => `<button role="menuitem" data-section="${esc(s)}">${esc(s)}</button>`).join('')}</div>` : ''}</span>`;
@@ -46,15 +43,9 @@ function left() {
     + `${data.inbox.map(i => row('inbox', i, keepMenu(i) + iconButton('data-drop', ICONS.close, 'Drop'))).join('') || '<div class="mrow muted">Nothing waiting</div>'}</div>`;
 }
 
-function changes() {
-  const people = new Map(state.config.accounts.map(a => [a.id, a]));
-  const rows = recent.map(e => {
-    const who = people.get(e.from?.agent) || { name: 'Ultron', color: 7, mascot: {}, provider: e.from?.provider || 'claude' };
-    return `<div class="feed-row"><span class="mini" style="--account:${colorHex(who.color)}">${mascotSVG(who, 18)}</span><div class="feed-main">`
-      + `<div class="feed-head"><b>${esc(who.name)}</b> ${esc((VERBS[e.action] || (x => x.action))(e))}<span class="muted">${fmt.ago(e.t)}</span></div></div></div>`;
-  });
-  return rows.join('') || '<div class="feed-empty muted">Nothing saved yet</div>';
-}
+const changes = () => feedRows(recent.map(e => ({
+  agent: e.from?.agent, provider: e.from?.provider, t: e.t, text: (VERBS[e.action] || (x => x.action))(e),
+})), 'Nothing saved yet');
 
 function draw() {
   $('#memLeft', root).innerHTML = left();
@@ -62,13 +53,18 @@ function draw() {
     + `<div class="mfoot"><span class="muted">${esc(vault)}${data.reviewed ? ` · reviewed ${esc(data.reviewed)}` : ''}</span>${button('Open folder', { kind: 'sm', attrs: 'data-open-vault' })}</div>`;
 }
 
-export async function load(el, vaultDir) {
+export async function refresh(vaultDir) {
   vault = vaultDir;
+  [data, recent] = await Promise.all([api.memory.pending(), api.memory.recent()]);
+  draw();
+}
+
+// Live updates only refresh, so the search and the scroll position stay where they are.
+export function load(el, vaultDir) {
+  results = null;
   el.innerHTML = `<input class="input mem-search" id="memSearch" placeholder="Search memory" aria-label="Search memory">`
     + `<div class="mem-grid"><div class="stack" id="memLeft"></div><div class="card" id="memRight"></div></div>`;
-  [data, recent] = await Promise.all([api.memory.pending(), api.memory.recent()]);
-  results = null;
-  draw();
+  return refresh(vaultDir);
 }
 
 async function act(el, call) {

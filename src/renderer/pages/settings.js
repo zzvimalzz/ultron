@@ -10,6 +10,7 @@ const THEMES = options([['system', 'System'], ['light', 'Light'], ['dark', 'Dark
 let root;
 let info = { version: '', userData: '' };
 let syncInfo = { enabled: false, devices: [] };
+let obsidianVaults = [];
 
 const UPDATE_TEXT = {
   dev: 'Updates only run in the installed app',
@@ -22,17 +23,31 @@ const UPDATE_TEXT = {
 
 const row = (title, control) => `<div class="set-row"><div class="t">${title}</div>${control}</div>`;
 
+const folderRow = (label, kind, value, placeholder, reset) => row(label,
+  `<div class="input-row"><input class="input" style="width:260px" readonly value="${esc(value || '')}" placeholder="${placeholder}" aria-label="${label}">`
+  + `${value ? button(reset, { kind: 'ghost', attrs: `data-folder="${kind}" data-clear` }) : ''}`
+  + `${button('Browse', { icon: ICONS.folder, attrs: `data-folder="${kind}"` })}</div>`);
+
+// Vaults Obsidian already knows are offered first; Browse covers any other folder.
+function obsidianRow(dir) {
+  if (dir || !obsidianVaults.length) return folderRow('Obsidian vault', 'obsidian', dir, 'Optional: share notes with agents', 'Unlink');
+  const found = obsidianVaults.map(v => ({ value: v, label: v.split(/[\\/]/).pop(), hint: v }));
+  return row('Obsidian vault', `<div class="input-row">${select('obsidianVault', [{ value: '', label: 'Found on this PC' }, ...found], '')}`
+    + `${button('Browse', { icon: ICONS.folder, attrs: 'data-folder="obsidian"' })}</div>`);
+}
+
 // The curator needs an account that can run models, and that account's own model list.
 function memoryRows(memory) {
   const eligible = state.config.accounts.filter(a => state.overview[a.id]?.eligible);
-  const models = state.models[memory.curator.account] || [];
+  const models = state.models[memory.curator.account];
+  const choices = models?.length ? models.map(m => ({ value: m.id, label: m.label, hint: m.description })) : [{ value: '', label: models ? 'Default' : 'Loading…' }];
   return [
-    row('Memory folder', `<div class="input-row"><input class="input" id="sMemory" style="width:260px" readonly value="${esc(memory.dir)}" placeholder="Default (.ultron\\memory)" aria-label="Memory folder">`
-      + `${memory.dir ? button('Reset', { kind: 'ghost', attrs: 'data-memory="reset"' }) : ''}${button('Browse', { icon: ICONS.folder, attrs: 'data-memory="pick"' })}</div>`),
+    folderRow('Memory folder', 'memory', memory.dir, 'Default (.ultron\\memory)', 'Reset'),
+    obsidianRow(memory.obsidianDir),
     row('Keep memory tidy', toggle('tidy', memory.tidy, 'Keep memory tidy')),
     ...(memory.tidy ? [
       row('Tidy with', select('curatorAccount', eligible.map(a => ({ value: a.id, label: a.name })), memory.curator.account)),
-      row('Model', select('curatorModel', models.map(m => ({ value: m.id, label: m.label, hint: m.description })), memory.curator.model)),
+      row('Model', select('curatorModel', choices, memory.curator.model)),
     ] : []),
   ];
 }
@@ -78,8 +93,14 @@ export function render() {
 }
 
 export async function load() {
-  [info, syncInfo] = await Promise.all([api.info(), api.sync.status()]);
+  [info, syncInfo, obsidianVaults] = await Promise.all([api.info(), api.sync.status(), api.obsidian.vaults()]);
   render();
+  // The list comes from the account's CLI, which can take a few seconds, so the page shows first.
+  const { tidy, curator } = state.config.memory;
+  if (tidy && curator.account && !state.models[curator.account]) {
+    await loadModels(curator.account);
+    render();
+  }
 }
 
 export function mount(el) {
@@ -90,18 +111,27 @@ export function mount(el) {
   on(root, 'click', '[data-open-data]', () => api.openPath(info.userData));
   on(root, 'click', '[data-run-setup]', () => setup.open());
   on(root, 'click', '[data-check-update]', async () => toast(UPDATE_TEXT[await api.checkForUpdates()]));
-  on(root, 'click', '[data-memory]', async btn => {
-    const dir = btn.dataset.memory === 'pick' ? await api.pickFolder() : '';
-    if (dir === null) return;
+  const setFolder = async (kind, dir) => {
     try {
-      const created = await api.memory.setDir(dir);
-      state.config = await api.getConfig();
-      toast(created ? 'Vault ready' : 'Using existing vault');
+      if (kind === 'obsidian') {
+        state.config = await api.obsidian.setDir(dir);
+        const linked = state.config.crew.connected ? 'Obsidian vault linked' : 'Vault linked · Connect agents on the Ultron page to share it';
+        toast(dir ? linked : 'Obsidian vault unlinked');
+      } else {
+        const created = await api.memory.setDir(dir);
+        state.config = await api.getConfig();
+        toast(created ? 'Vault ready' : 'Using existing vault');
+      }
     } catch (err) {
       toast(errorText(err), { kind: 'error' });
     }
     render();
+  };
+  on(root, 'click', '[data-folder]', async btn => {
+    const dir = btn.hasAttribute('data-clear') ? '' : await api.pickFolder();
+    if (dir !== null) setFolder(btn.dataset.folder, dir);
   });
+  onSelect(root, 'obsidianVault', dir => { if (dir) setFolder('obsidian', dir); });
   const saveSync = async patch => {
     try { syncInfo = await api.sync.save(patch); } catch (err) { toast(errorText(err), { kind: 'error' }); }
     render();

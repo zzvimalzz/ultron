@@ -53,7 +53,7 @@ test('hub shares memory and routes messages between agents', async () => {
     assert.match(init.result.instructions, /Claude 1, Claude 2, ChatGPT/);
     assert.doesNotMatch(init.result.instructions, /leader/i);
     const { tools } = (await claude.call('tools/list')).result;
-    assert.deepStrictEqual(tools.map(t => t.name), ['crew', 'context', 'recall', 'remember', 'update', 'forget', 'send_message', 'check_inbox']);
+    assert.deepStrictEqual(tools.map(t => t.name), ['crew', 'context', 'recall', 'remember', 'update', 'forget', 'obsidian_search', 'obsidian_read', 'obsidian_save', 'send_message', 'check_inbox']);
 
     const crewText = (await claude.tool('crew')).content[0].text;
     assert.match(crewText, /Claude 2 \(you\): paid · default · idle/);
@@ -98,4 +98,70 @@ test('Codex config keeps other tables when the hub entry is removed', () => {
   assert.doesNotMatch(out, /ultron-hub|command = 'b'|K = '1'/);
   assert.match(out, /\[mcp_servers\.other\]\ncommand = 'a'/);
   assert.match(out, /\[profiles\.p\]\nk = 1/);
+});
+
+test('connected agents see Obsidian notes and a stale revision cannot replace a newer save', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-obsidian-'));
+  const hub = path.join(home, '.ultron');
+  const vault = path.join(home, 'notes');
+  fs.mkdirSync(hub);
+  fs.mkdirSync(path.join(vault, '.obsidian'), { recursive: true });
+  const file = 'Study/Methods.md';
+  fs.mkdirSync(path.join(vault, 'Study'));
+  fs.writeFileSync(path.join(vault, file), '# Methods\nInitial research note.\n');
+  const configure = obsidianDir => fs.writeFileSync(path.join(hub, 'crew.json'), JSON.stringify({ agents: [], obsidianDir }));
+  configure(vault);
+  const claude = startHub(home, 'claude', home);
+  const codex = startHub(home, 'chatgpt', home);
+  const content = result => result.content[0].text;
+  try {
+    const init = await claude.call('initialize');
+    assert.ok(init.result.instructions.includes(vault));
+    assert.match(content(await codex.tool('context')), /Use obsidian_search and obsidian_read/);
+    assert.strictEqual(content(await claude.tool('obsidian_search', { query: 'research' })), file);
+    const { revision } = JSON.parse(content(await claude.tool('obsidian_read', { file })));
+
+    const newText = '# Methods\nRevised research note.\n';
+    const edits = await Promise.all([
+      claude.tool('obsidian_save', { file, revision, text: newText }),
+      codex.tool('obsidian_save', { file, revision, text: newText }),
+    ]);
+    assert.strictEqual(edits.filter(result => !result.isError).length, 1);
+    assert.strictEqual(fs.readFileSync(path.join(vault, file), 'utf8'), newText);
+    assert.ok((await codex.tool('obsidian_save', { file, revision, text: 'Stale text' })).isError);
+    const finding = { file: 'Study/Finding.md', text: '# Finding\nA reusable result.\n' };
+    assert.ok(!(await codex.tool('obsidian_save', finding)).isError);
+    assert.ok((await claude.tool('obsidian_save', finding)).isError);
+    assert.strictEqual(JSON.parse(content(await claude.tool('obsidian_read', { file: finding.file }))).text, finding.text);
+    assert.ok((await claude.tool('obsidian_save', { file: '../outside.md', text: 'Outside' })).isError);
+    assert.ok((await claude.tool('obsidian_save', { file: '.obsidian/settings.md', text: 'Hidden' })).isError);
+    assert.ok(!fs.existsSync(path.join(hub, 'memory', finding.file)));
+    assert.deepStrictEqual(fs.readdirSync(path.join(vault, 'Study')).sort(), ['Finding.md', 'Methods.md']);
+
+    const nested = { file: 'New/Folder/Idea.md', text: '# Idea\n' };
+    assert.ok(!(await codex.tool('obsidian_save', nested)).isError);
+    assert.strictEqual(content(await claude.tool('obsidian_search')).split('\n')[0], nested.file);
+
+    const history = path.join(hub, 'obsidian-history', 'notes', 'Study');
+    assert.strictEqual(fs.readFileSync(path.join(history, fs.readdirSync(history)[0]), 'utf8'), '# Methods\nInitial research note.\n');
+
+    const lock = path.join(vault, 'Study', '.Methods.md.ultron-write');
+    fs.writeFileSync(lock, 'left by a crash');
+    const retry = { file, text: newText, revision: JSON.parse(content(await claude.tool('obsidian_read', { file }))).revision };
+    assert.match(content(await claude.tool('obsidian_save', retry)), /Another save is in progress/);
+    const old = new Date(Date.now() - 5 * 60 * 1000);
+    fs.utimesSync(lock, old, old);
+    assert.ok(!(await claude.tool('obsidian_save', retry)).isError);
+
+    const events = fs.readFileSync(path.join(hub, 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).filter(e => e.type === 'obsidian');
+    for (const [action, title] of [['searched', 'research'], ['read', file], ['updated', file], ['created', finding.file]]) {
+      assert.ok(events.some(e => e.action === action && e.title === title), `${action} ${title}`);
+    }
+
+    configure('');
+    assert.match(content(await codex.tool('obsidian_read', { file })), /Choose an Obsidian vault/);
+  } finally {
+    claude.stop();
+    codex.stop();
+  }
 });

@@ -3,7 +3,7 @@ const os = require('os');
 const path = require('path');
 const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog } = require('electron');
 const { createStore, blankAccount } = require('./config');
-const { resolveDataDir, isRunning, profileReady, lastActivityAt } = require('./profiles');
+const { resolveDataDir, isRunning, profileReady, lastActivityAt, obsidianVaults } = require('./profiles');
 const { installs, availableTargets, openAccount, openSession, signIn, isLaunchOnly } = require('./targets');
 const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
@@ -14,11 +14,13 @@ const crew = require('./crew');
 const { createDetection } = require('./detect');
 const { limitsView, limitsNote } = require('./limits');
 const memory = require('../hub/memory');
+const obsidian = require('../hub/obsidian');
 const { MEMORY_DIR, recentEvents } = require('../hub/files');
 const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 
 const LIVE_INTERVAL_MS = 4000;
+const NOTES_SHOWN = 200;
 const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22000;
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
@@ -36,6 +38,7 @@ let updater;
 let sync;
 
 const vaultDir = () => store.get().memory.dir || MEMORY_DIR;
+const obsidianRoot = () => obsidian.vaultRoot(store.get().memory.obsidianDir);
 const usageAccounts = () => store.get().accounts.map(a => ({ ...a, realDataDir: resolveDataDir(a.dataDir) }));
 
 function themeColors() {
@@ -157,7 +160,9 @@ function registerIpc() {
   ipcMain.handle('crew:connect', (_e, connected) => {
     if (connected) memory.ensureVault(vaultDir());
     connectAgents(store.get().accounts, connected, vaultDir());
-    return store.update({ crew: { ...store.get().crew, connected } });
+    const config = store.update({ crew: { ...store.get().crew, connected } });
+    if (!connected) crew.publish(config, {}, []);
+    return config;
   });
   ipcMain.handle('memory:setDir', (_e, dir) => {
     const config = store.update({ memory: { ...store.get().memory, dir } });
@@ -172,6 +177,14 @@ function registerIpc() {
   ipcMain.handle('memory:keep', (_e, item, section) => memory.keep(vaultDir(), item, section));
   ipcMain.handle('memory:drop', (_e, item) => memory.drop(vaultDir(), item));
   ipcMain.handle('memory:recent', () => recentEvents(Date.now() - 7 * 24 * 3600 * 1000).filter(e => e.type === 'memory').slice(-40).reverse());
+  ipcMain.handle('obsidian:vaults', obsidianVaults);
+  ipcMain.handle('obsidian:setDir', (_e, dir) => {
+    const obsidianDir = dir ? obsidian.vaultRoot(dir) : '';
+    return store.update({ memory: { ...store.get().memory, obsidianDir } });
+  });
+  ipcMain.handle('obsidian:notes', (_e, query) => obsidian.search(obsidianRoot(), query, NOTES_SHOWN));
+  ipcMain.handle('obsidian:read', (_e, file) => obsidian.read(obsidianRoot(), file));
+  ipcMain.handle('obsidian:open', (_e, file) => shell.openExternal(obsidian.uri(obsidianRoot(), file)));
   ipcMain.handle('usage:query', (_e, options) => (options?.scope === 'all' ? sync.merged(options) : usage.query(usageAccounts(), options)));
   ipcMain.handle('sync:status', () => sync.view());
   ipcMain.handle('sync:save', (_e, patch) => sync.save(patch));

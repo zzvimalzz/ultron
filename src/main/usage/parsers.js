@@ -5,7 +5,7 @@ const IDLE_GAP_MS = 5 * 60 * 1000;
 const ACTS_KEPT = 6;
 const DETAIL_CHARS = 140;
 // The input field that best says what a tool call is about, in order of preference.
-const DETAIL_KEYS = ['file_path', 'notebook_path', 'description', 'pattern', 'path', 'command', 'cmd', 'url', 'query', 'title', 'prompt', 'skill'];
+const DETAIL_KEYS = ['file_path', 'file', 'notebook_path', 'description', 'pattern', 'path', 'command', 'cmd', 'url', 'query', 'title', 'prompt', 'skill'];
 const ENDS = ['end_turn', 'stop_sequence', 'refusal'];
 const CALLS_KEPT = 8;
 // A shell command that hands work to Codex, and the thread it resumes if it names one.
@@ -101,7 +101,7 @@ function readClaudeLine(rec, line) {
 // Codex runs most tools through one `exec` tool whose input is JavaScript calling tools.<name>({...}).
 const CODEX_INNER = /tools\.(\w+)\(/;
 const CODEX_FILE = /\*\*\* (?:Update|Add|Delete) File: ([^\n"\\]+)/;
-const CODEX_ARG = /\b(?:cmd|path|query|url|q|ref_id)\s*:\s*"((?:[^"\\]|\\.)*)"/;
+const CODEX_ARG = /\b(?:cmd|path|file|query|url|q|ref_id)\s*:\s*"((?:[^"\\]|\\.)*)"/;
 
 function unquote(text) {
   try { return JSON.parse(`"${text}"`); } catch { return text; }
