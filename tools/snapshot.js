@@ -1,7 +1,8 @@
 'use strict';
 // Drives the real app and saves screenshots plus DOM probes for visual checks.
 // Usage: npm run snapshot -- <out-dir> <steps.json> [user-data-dir]
-// steps.json: [{ "name": "accounts", "js": "...", "wait": 1500 }] - `js` runs in the page; its result is saved.
+// steps.json: [{ "name": "accounts", "js": "...", "wait": 1500, "size": [1920, 1080] }] - `js` runs in the page; its result is saved;
+// `size` resizes the window first.
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
@@ -17,6 +18,7 @@ app.on('browser-window-created', (_e, win) => {
     const results = {};
     await wait(2500);
     for (const step of steps) {
+      if (step.size) win.setContentSize(...step.size);
       try { results[step.name] = step.js ? await win.webContents.executeJavaScript(step.js) : null; } catch (err) { results[step.name] = `ERROR ${err.message}`; }
       await wait(step.wait ?? 1200);
       if (step.shot !== false) fs.writeFileSync(path.join(outDir, `${step.name}.png`), (await win.webContents.capturePage()).toPNG());

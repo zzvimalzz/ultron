@@ -3,6 +3,7 @@ import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { ICONS, badge, button, flip, phase, tip, toast } from '../lib/ui.js';
 import { api, state, accountById, loadTargets, signIn, toastError } from '../lib/state.js';
+import { forecastOf } from '../lib/forecast.js';
 import { limitsStrip } from '../lib/limits.js';
 import { planBadge, planChoices } from '../lib/plan.js';
 import { openEditor } from './editor.js';
@@ -66,7 +67,7 @@ function card(account, index) {
             ${menuFor === account.id ? openWithMenu(account) : ''}
           </div>`}
         </div>
-        ${limitsStrip(live, { canSignIn: !needsSignIn })}
+        ${limitsStrip(live, { canSignIn: !needsSignIn, forecast: forecastOf(account.id) })}
         <div class="acct-meta">
           ${meta('Last opened', live.lastOpened === undefined ? '—' : live.running ? 'Now' : fmt.ago(live.lastOpened))}
           ${meta('Tokens · 24h', counted ? fmt.tokens(live.tokens) : '—')}

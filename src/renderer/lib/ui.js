@@ -19,8 +19,23 @@ export function toast(text, { kind, icon = '', ms: shown = 2600, action } = {}) 
 export const options = pairs => pairs.map(([value, label]) => ({ value, label }));
 
 // Components return markup. `attrs` is raw HTML, so callers escape any values they put in it.
-export const button = (label, { kind = '', icon = '', attrs = '' } = {}) =>
-  `<button class="btn ${kind}" ${attrs}>${icon}${esc(label)}</button>`;
+export const button = (label, { kind = '', icon = '', attrs = '', busy = false } = {}) =>
+  `<button class="btn ${kind}${busy ? ' busy' : ''}" ${busy ? 'disabled aria-busy="true"' : ''} ${attrs}>${icon}${esc(label)}</button>`;
+
+// A spinner on a button while its action runs, shown for at least a moment so a quick check still reads as done.
+const MIN_BUSY_MS = 700;
+export async function withSpinner(btn, action) {
+  const started = Date.now();
+  btn.classList.add('busy');
+  btn.disabled = true;
+  try {
+    return await action();
+  } finally {
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, MIN_BUSY_MS - (Date.now() - started))));
+    btn.classList.remove('busy');
+    btn.disabled = false;
+  }
+}
 
 export const iconButton = (attrs, icon, label) => `<button class="icon-btn" ${attrs} aria-label="${label}" data-tip="${tip(label)}">${icon}</button>`;
 

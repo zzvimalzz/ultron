@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('ultron', {
   getConfig: invoke('config:get'),
   updateConfig: invoke('config:update'),
   overview: invoke('accounts:overview'),
+  forecast: invoke('forecast:get'),
   targets: invoke('accounts:targets'),
   blankAccount: invoke('accounts:blank'),
   updateAccount: invoke('accounts:update'),
@@ -36,4 +37,5 @@ contextBridge.exposeInMainWorld('ultron', {
   onToast: fn => ipcRenderer.on('toast', (_e, text) => fn(text)),
   onUpdateReady: fn => ipcRenderer.on('update-ready', () => fn()),
   onLive: fn => ipcRenderer.on('live', () => fn()),
+  onNavigate: fn => ipcRenderer.on('navigate', (_e, page) => fn(page)),
 });

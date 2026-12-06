@@ -26,10 +26,10 @@ function accountOptions() {
 }
 
 const BUCKET_LABELS = {
-  hour: t => [fmt.time(t, { hour: '2-digit', minute: '2-digit' }), fmt.date(t, { weekday: 'short', day: 'numeric', month: 'short' }) + ', ' + fmt.time(t, { hour: '2-digit', minute: '2-digit' })],
-  day: t => [fmt.date(t, { day: 'numeric', month: 'short' }), fmt.date(t, { weekday: 'short', day: 'numeric', month: 'short' })],
-  week: t => [fmt.date(t, { day: 'numeric', month: 'short' }), `Week of ${fmt.date(t, { day: 'numeric', month: 'short', year: 'numeric' })}`],
-  month: t => [fmt.date(t, { month: 'short', year: '2-digit' }), fmt.date(t, { month: 'long', year: 'numeric' })],
+  hour: t => [fmt.time(t, { hour: 'numeric', minute: '2-digit' }), `${fmt.weekday(t)} ${fmt.dmy(t)}, ${fmt.time(t, { hour: 'numeric', minute: '2-digit' })}`],
+  day: t => [fmt.dm(t), `${fmt.weekday(t)} ${fmt.dmy(t)}`],
+  week: t => [fmt.dm(t), `Week of ${fmt.dmy(t)}`],
+  month: t => [fmt.date(t, { month: '2-digit', year: 'numeric' }), fmt.date(t, { month: 'long', year: 'numeric' })],
 };
 
 const chartSeries = () => accountOptions()
@@ -53,19 +53,19 @@ function rhythmGrid(width) {
   const dayCell = i => {
     if (i < 0 || i >= days.length) return null;
     const t = daysStart + i * DAY;
-    return cell(days[i], fmt.date(t, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), String(new Date(t).getDate()));
+    return cell(days[i], `${fmt.weekday(t)} ${fmt.dmy(t)}`, String(new Date(t).getDate()));
   };
   let cells, rowLabels, colLabels;
   if (state.usage.rhythm === 'week') {
     cells = week.map((hours, r) => hours.map((v, h) =>
-      cell(v, `${fmt.date(weekStart + r * DAY, { weekday: 'short', day: 'numeric', month: 'short' })} · ${String(h).padStart(2, '0')}:00`)));
-    rowLabels = week.map((_, r) => fmt.date(weekStart + r * DAY, { weekday: 'short', day: 'numeric' }));
-    colLabels = Array.from({ length: 24 }, (_, h) => (h % 3 ? '' : String(h).padStart(2, '0')));
+      cell(v, `${fmt.weekday(weekStart + r * DAY)} ${fmt.dmy(weekStart + r * DAY)} · ${fmt.hour(h)}`)));
+    rowLabels = week.map((_, r) => `${fmt.weekday(weekStart + r * DAY)} ${fmt.dm(weekStart + r * DAY)}`);
+    colLabels = Array.from({ length: 24 }, (_, h) => (h % 3 ? '' : fmt.hour(h)));
   } else if (state.usage.rhythm === 'month') {
     const weeks = 5;
     const first = Math.floor((days.length - 1) / 7) * 7 - (weeks - 1) * 7;
     cells = Array.from({ length: weeks }, (_, w) => WEEKDAYS.map((_, d) => dayCell(first + w * 7 + d)));
-    rowLabels = cells.map((_, w) => fmt.date(daysStart + (first + w * 7) * DAY, { day: 'numeric', month: 'short' }));
+    rowLabels = cells.map((_, w) => fmt.dm(daysStart + (first + w * 7) * DAY));
     colLabels = WEEKDAYS;
   } else {
     const weeks = Math.ceil(days.length / 7);

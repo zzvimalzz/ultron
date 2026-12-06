@@ -1,4 +1,8 @@
+import * as fmt from './format.js';
 import { tipRows } from './ui.js';
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
 
 function niceMax(v) {
   if (v <= 0) return 1;
@@ -75,5 +79,67 @@ export function heatGrid({ width, height, cells, rowLabels, colLabels, levels, l
     out.push(`<g class="cell" data-tip="${c.tip}"><rect x="${x}" y="${yy}" width="${cw}" height="${ch}" rx="${Math.min(4, cw / 3, ch / 3)}" fill="${levels[l]}"/>`
       + (c.text && ch >= 20 && cw >= 24 ? `<text class="cell-text${l >= levels.length - 2 ? ' strong' : ''}" x="${x + 6}" y="${yy + 14}">${c.text}</text>` : '') + '</g>');
   }));
+  return `<svg viewBox="0 0 ${width} ${height}" height="${height}">${out.join('')}</svg>`;
+}
+
+// Ticks along a time axis: every hour for a short window, else every midnight.
+function timeTicks(start, end) {
+  const ticks = [];
+  if (end - start <= 12 * HOUR) {
+    for (let t = Math.ceil(start / HOUR) * HOUR; t < end; t += HOUR) ticks.push([t, fmt.time(t, { hour: 'numeric' })]);
+    return ticks;
+  }
+  const midnight = new Date(start);
+  midnight.setHours(24, 0, 0, 0);
+  for (let t = midnight.getTime(); t < end; t += DAY) ticks.push([t, fmt.weekday(t)]);
+  return ticks;
+}
+
+// A usage window from its start to its reset: what was used, where it is heading, and the range that could cover.
+// `curve` is { actual, mid, low, high } as lists of [time, percent]; the colour comes from --tone on the container.
+export function projectionChart({ width, height = 176, start, end, now, percent, curve, hitAt }) {
+  const padL = 36, padR = 12, padT = 12, padB = 24;
+  const iw = width - padL - padR, ih = height - padT - padB;
+  const peak = curve.high ? Math.max(...curve.high.map(p => p[1])) : percent;
+  const max = Math.max(100, Math.min(150, Math.ceil(peak / 25) * 25));
+  const x = t => padL + (t - start) / (end - start) * iw;
+  const y = v => padT + ih - Math.min(v, max) / max * ih;
+  const line = pts => pts.map(([t, v], i) => `${i ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`).join('');
+  const out = [];
+
+  for (let v = 0; v <= max; v += 25) {
+    out.push(`<line class="${v === 0 ? 'baseline' : v === 100 ? 'fc-limit' : 'gridline'}" x1="${padL}" x2="${width - padR}" y1="${y(v)}" y2="${y(v)}"/>`,
+      `<text class="axis" x="${padL - 8}" y="${y(v) + 4}" text-anchor="end">${v}%</text>`);
+  }
+  for (const [t, label] of timeTicks(start, end)) {
+    out.push(`<line class="gridline" x1="${x(t)}" x2="${x(t)}" y1="${padT}" y2="${padT + ih}" stroke-dasharray="2 4"/>`,
+      `<text class="axis" x="${x(t)}" y="${height - 6}" text-anchor="middle">${label}</text>`);
+  }
+  if (curve.mid) {
+    const band = [...curve.high, ...[...curve.low].reverse()];
+    out.push(`<path class="fc-band" d="${line(band)}Z"/>`);
+  }
+  out.push(`<path class="fc-area" d="${line(curve.actual)}L${x(now)},${y(0)}L${x(start)},${y(0)}Z"/>`);
+  if (curve.mid) out.push(`<path class="fc-proj" d="${line(curve.mid)}"/>`);
+  out.push(`<path class="fc-actual" d="${line(curve.actual)}"/>`,
+    `<line class="fc-now" x1="${x(now)}" x2="${x(now)}" y1="${padT}" y2="${padT + ih}"/>`,
+    `<circle class="fc-dot" cx="${x(now)}" cy="${y(percent)}" r="4.5"/>`);
+  if (hitAt && hitAt < end) {
+    const flip = x(hitAt) > width - 90;
+    out.push(`<circle class="fc-hit" cx="${x(hitAt)}" cy="${y(100)}" r="5"/>`,
+      `<text class="fc-hit-text" x="${x(hitAt) + (flip ? -9 : 9)}" y="${y(100) - 8}" text-anchor="${flip ? 'end' : 'start'}">Runs out</text>`);
+  }
+
+  // Hovering anywhere along the curve reads off that moment.
+  const points = [...curve.actual.slice(0, -1).map(([t, v]) => ({ t, v })), ...(curve.mid || [[now, percent]]).map(([t, v], i) => ({ t, v, low: curve.low?.[i][1], high: curve.high?.[i][1] }))];
+  points.forEach((p, i) => {
+    const left = i ? (x(points[i - 1].t) + x(p.t)) / 2 : x(p.t);
+    const right = i < points.length - 1 ? (x(p.t) + x(points[i + 1].t)) / 2 : x(p.t);
+    const rows = p.low === undefined || p.t <= now ? [['Used', `${Math.round(p.v)}%`]]
+      : [['Projected', `${Math.round(p.v)}%`], ['Likely range', `${Math.round(p.low)}–${Math.round(p.high)}%`]];
+    const title = `${fmt.weekday(p.t)} ${fmt.time(p.t, { hour: 'numeric', minute: '2-digit' })}`;
+    out.push(`<g class="col" data-tip="${tipRows(title, rows)}"><rect class="col-bg" x="${left}" y="${padT}" width="${Math.max(1, right - left)}" height="${ih}"/></g>`);
+  });
+
   return `<svg viewBox="0 0 ${width} ${height}" height="${height}">${out.join('')}</svg>`;
 }

@@ -9,6 +9,7 @@ export const state = {
   models: {},
   info: { sections: [] },
   usageData: null,
+  forecast: null,
   sync: null,
   usage: { scope: 'device', account: 'all', range: '30d', metric: 'total', rhythm: 'week', projectPage: 0 },
 };

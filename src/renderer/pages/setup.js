@@ -1,7 +1,7 @@
 import { esc, on } from '../lib/dom.js';
 import { mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
-import { ICONS, button, onToggle, toggle } from '../lib/ui.js';
+import { ICONS, button, onToggle, toggle, withSpinner } from '../lib/ui.js';
 import { api, state, loadTargets, saveConfig, toastError } from '../lib/state.js';
 import { openEditor } from './editor.js';
 
@@ -117,7 +117,7 @@ export function mount(root) {
   on(el, 'click', '[data-run-install]', async btn => {
     try { await api.runSetup(btn.dataset.runInstall); } catch (err) { toastError(err); }
   });
-  on(el, 'click', '[data-setup-recheck]', load);
+  on(el, 'click', '[data-setup-recheck]', btn => withSpinner(btn, load));
   window.addEventListener('focus', () => { if (isOpen() && step === 0) load(); });
   on(el, 'click', '[data-setup-sign-in]', async btn => {
     const account = state.config.accounts.find(a => a.id === btn.dataset.setupSignIn);

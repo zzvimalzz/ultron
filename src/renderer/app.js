@@ -4,13 +4,17 @@ import { drawerOpen, installUi, modalOpen, phase, placeThumbs, toast } from './l
 import { api, loadModels, loadTargets, state } from './lib/state.js';
 import * as accounts from './pages/accounts.js';
 import * as usage from './pages/usage.js';
+import * as forecast from './pages/forecast.js';
 import * as ultron from './pages/ultron.js';
 import * as settings from './pages/settings.js';
 import * as editor from './pages/editor.js';
 import * as setup from './pages/setup.js';
 
-const PAGES = { accounts, usage, ultron, settings };
-const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'ultron', ',': 'settings' };
+const PAGES = { accounts, usage, forecast, ultron, settings };
+const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'forecast', 4: 'ultron', ',': 'settings' };
+// The forecast is cheap but not free, and only moves with the clock between events.
+const FORECAST_REFRESH_MS = 30000;
+let forecastAt = 0;
 let current = 'accounts';
 
 function applyTheme() {
@@ -35,9 +39,18 @@ function show(page) {
   $('#scroller').scrollTop = 0;
   if (page === 'usage' && !state.usageData) usage.load();
   else if (page === 'settings') settings.load();
+  else if (page === 'forecast') loadForecast();
   else if (page === 'ultron') ultron.load();
   else PAGES[page].render();
   placeThumbs($('.page.active'));
+}
+
+async function loadForecast() {
+  forecastAt = Date.now();
+  await forecast.load();
+  const warning = state.forecast.accounts.some(a => a.windows.some(w => w.status === 'over' || w.status === 'limited'));
+  $('.nav-item[data-page="forecast"]').classList.toggle('alert', warning);
+  if (current === 'accounts' && !modalOpen()) accounts.render();
 }
 
 function renderSidebar() {
@@ -57,6 +70,7 @@ async function refreshLive() {
   renderSidebar();
   if (current === 'accounts' && !modalOpen()) accounts.render();
   if (state.usageData) await usage.load();
+  if (current === 'forecast' || Date.now() - forecastAt > FORECAST_REFRESH_MS) await loadForecast();
   if (current === 'ultron' && !modalOpen()) await ultron.load();
   setup.refresh();
 }
@@ -98,6 +112,7 @@ async function boot() {
   await refreshLive();
   api.onLive(refreshLive);
   api.onToast(text => toast(text));
+  api.onNavigate(show);
   const showUpdate = () => { $('#updatePill').hidden = false; };
   $('#updatePill').addEventListener('click', api.installUpdate);
   api.onUpdateReady(showUpdate);

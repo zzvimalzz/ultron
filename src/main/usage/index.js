@@ -5,6 +5,7 @@ const { createScanner } = require('./scan');
 const { buildContext, attribute } = require('./attribution');
 const { aggregate } = require('./aggregate');
 const { snapshotUsage } = require('./buckets');
+const { hourlyLoad, workStretches } = require('./load');
 
 const WORKING_MS = 60 * 1000;
 // A turn that hasn't ended is still working through long tool calls, unless it went quiet this long.
@@ -61,6 +62,10 @@ function createUsage(cacheFile) {
     return snapshotUsage(scanner.records(), ctx, accounts, keyOf);
   }
 
+  // Null until the first scan has finished, so nobody mistakes "not read yet" for "no usage".
+  const hourly = (accounts, since) => (ctx ? hourlyLoad(scanner.records(), ctx, accounts, since) : null);
+  const stretches = (accounts, since) => (ctx ? workStretches(scanner.records(), ctx, accounts, since) : null);
+
   // Sessions (and Claude subagents) active within `within` ms, each with its owning account.
   function sessions(accounts, within = ACTIVE_MS) {
     if (!ctx) return [];
@@ -94,7 +99,7 @@ function createUsage(cacheFile) {
     return Object.fromEntries(Object.entries(hits).filter(([id, hit]) => replied[id] <= hit.t + RECOVERED_MS));
   }
 
-  return { refresh, query, snapshot, sessions, limitHits, ready: () => Boolean(ctx) };
+  return { refresh, query, snapshot, hourly, stretches, sessions, limitHits, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers };

@@ -1,6 +1,6 @@
 import { $, esc, on } from '../lib/dom.js';
 import { ACCESSORIES, COLORS, EYES, colorHex, mascotSVG } from '../lib/mascots.js';
-import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer } from '../lib/ui.js';
+import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer, withSpinner } from '../lib/ui.js';
 import { detectNote, planBadge, planChoices } from '../lib/plan.js';
 import { ago } from '../lib/format.js';
 import { api, state, accountById, loadModels, loadTargets, saveConfig, signIn, toastError } from '../lib/state.js';
@@ -47,7 +47,7 @@ function planSection(account) {
   const note = detectNote(live);
   return `<div class="dsec"><span class="cap">Plan</span><div class="plan-row">${planBadge(live)}`
     + `<span class="when">${live.checkedAt ? `Checked ${ago(live.checkedAt)}` : ''}</span>`
-    + `${button('Check again', { kind: 'sm', attrs: `data-detect ${live.detecting ? 'disabled' : ''}` })}</div>`
+    + `${button('Check again', { kind: 'sm', busy: live.detecting, attrs: 'data-detect' })}</div>`
     + `${note ? `<div class="plan-note">${esc(note)}</div>` : ''}`
     + `${asking ? `<div class="picks plans">${planChoices(account.provider).map(([plan, label]) => `<button class="pick ${account.planAnswer === plan ? 'on' : ''}" data-plan-answer="${plan}">${label}</button>`).join('')}</div>` : ''}</div>`;
 }
@@ -118,13 +118,13 @@ export function mount() {
     const folder = await api.pickFolder();
     if (folder) commit({ [btn.dataset.pick]: folder });
   });
-  on(drawer, 'click', '[data-detect]', async () => {
+  on(drawer, 'click', '[data-detect]', btn => withSpinner(btn, async () => {
     state.overview = await api.detect(editingId);
     await loadModels(editingId);
     state.config = await api.getConfig();
     updateDrawer(drawerBody(accountById(editingId)));
     onSaved();
-  });
+  }));
   on(drawer, 'click', '[data-plan-answer]', async btn => {
     await commit({ planAnswer: btn.dataset.planAnswer });
     state.overview = await api.overview();

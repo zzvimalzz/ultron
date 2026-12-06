@@ -61,6 +61,10 @@ The Ultron page is a full-window live map. Every account is a node, its sessions
 
 Drag a node, scroll to zoom, drag the background to pan and double-click it to fit everything. Click an account to open it, a session to open it where it runs (Claude or Codex Desktop, VS Code in its folder, or a terminal with `--resume`), or a folder to open it in Explorer. The **Live** panel lists each session's latest actions, and the full-screen button hides the sidebar (`Esc` leaves).
 
+### See where your limits are heading
+
+The **Forecast** page takes each account's limit windows and projects where they will be at the reset, with the time you would run out and a range around it. It learns your weekly rhythm from your past usage, recalibrates how many tokens a percent costs you every time a window finishes, and checks each forecast against what really happened. Ultron warns you (a toast, or a system notification when it is in the background) before a limit is likely to run out, and again when an account is back. **Run it now or wait** learns from your transcripts which project you run on which account and how big a run of it usually is (light, typical or heavy, from your past runs). Pick a project and it prices that run in percent of each limit and says which account should take it, preferring your usual one, or when the first one frees up. For something new, pick a job length (30 minutes to 4 hours) and it uses each account's usual pace. Turn the warnings off under **Settings → General**. Chat on claude.ai counts toward limits but isn't stored locally, so the forecast sees it only as faster-than-expected use.
+
 ### See your usage
 
 Tokens, token mix, top model, active time and sessions, with tokens over time, a heatmap of when you work (week, month or year), and breakdowns by model, account and project. Filter by account and by 24H, 7D, 30D, 90D or All.
@@ -133,7 +137,7 @@ npm run package        # writes dist/Ultron-Setup-<version>.exe
 | --- | --- |
 | Click a card, or press `1`–`9` | Open that account the way you chose |
 | Click the arrow next to **Open** | Choose desktop app, terminal, VS Code or browser |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Go to Accounts / Usage / Ultron |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Go to Accounts / Usage / Forecast / Ultron |
 | `Ctrl+,` | Open Settings |
 | Click a node on the map | Open that account, session or folder |
 | **Connect agents** on the Ultron page | Share memory and messages between Claude Code and Codex |

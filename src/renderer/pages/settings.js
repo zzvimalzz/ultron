@@ -1,7 +1,7 @@
 import { esc, on } from '../lib/dom.js';
 import { ago } from '../lib/format.js';
 import { brandSVG } from '../lib/mascots.js';
-import { ICONS, button, errorText, onSegment, onSelect, onToggle, options, segmented, select, toast, toggle } from '../lib/ui.js';
+import { ICONS, button, errorText, onSegment, onSelect, onToggle, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
 import { api, state, loadModels, saveConfig } from '../lib/state.js';
 import * as setup from './setup.js';
 
@@ -82,6 +82,7 @@ export function render() {
         row('Your name', `<input class="input" id="sName" style="width:220px" value="${esc(cfg.userName || '')}" placeholder="Name" maxlength="24" aria-label="Your name">`),
         row('Appearance', segmented('theme', THEMES, cfg.theme)),
         row('Minimize after opening an account', toggle('minimize', cfg.closeOnLaunch, 'Minimize after opening an account')),
+        row('Warn me before a limit runs out', toggle('alerts', cfg.limitAlerts !== false, 'Warn me before a limit runs out')),
         row('Setup', button('Run setup again', { attrs: 'data-run-setup' })),
       ])}
       ${group('Memory', memoryRows(cfg.memory))}
@@ -108,9 +109,10 @@ export function mount(el) {
   on(root, 'change', '#sName', input => saveConfig({ userName: input.value.trim() }));
   onSegment(root, 'theme', async v => { await saveConfig({ theme: v }); document.dispatchEvent(new Event('themechange')); render(); });
   onToggle(root, 'minimize', async value => { await saveConfig({ closeOnLaunch: value }); render(); });
+  onToggle(root, 'alerts', async value => { await saveConfig({ limitAlerts: value }); render(); });
   on(root, 'click', '[data-open-data]', () => api.openPath(info.userData));
   on(root, 'click', '[data-run-setup]', () => setup.open());
-  on(root, 'click', '[data-check-update]', async () => toast(UPDATE_TEXT[await api.checkForUpdates()]));
+  on(root, 'click', '[data-check-update]', btn => withSpinner(btn, async () => toast(UPDATE_TEXT[await api.checkForUpdates()])));
   const setFolder = async (kind, dir) => {
     try {
       if (kind === 'obsidian') {

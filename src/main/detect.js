@@ -42,6 +42,8 @@ function createDetection({ store, version, onChange, onReset }) {
       if (modelReset) onReset(account);
     }
     if (found.email) store.updateAccount(account.id, { emailHash: crypto.createHash('sha256').update(found.email.trim().toLowerCase()).digest('hex') });
+    // Kept so a failed check at the next start still has limits to show.
+    if (found.limits?.windows.length && !found.limits.otherLogin) store.updateAccount(account.id, { limitsSeen: { windows: found.limits.windows, checkedAt: found.checkedAt } });
     if (found.tier !== 'unknown') store.updateAccount(account.id, { plan: { label: found.plan, tier: found.tier, checkedAt: found.checkedAt } });
   }
 
@@ -53,7 +55,8 @@ function createDetection({ store, version, onChange, onReset }) {
       if (!account) return null;
       const found = await detect(account, { version });
       if (found.limits) found.limits = attributeLimits({ ...found.limits, checkedAt: found.checkedAt }, account, store.get().accounts);
-      const result = { ...merge(results.get(id), found), stamp: signInStamp(account) };
+      const earlier = account.limitsSeen && { state: 'ok', limits: account.limitsSeen, checkedAt: account.limitsSeen.checkedAt };
+      const result = { ...merge(results.get(id) || earlier, found), stamp: signInStamp(account) };
       results.set(id, result);
       persist(account, found);
       return result;

@@ -1,7 +1,7 @@
 'use strict';
 const os = require('os');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog, Notification } = require('electron');
 const { createStore, blankAccount } = require('./config');
 const { resolveDataDir, isRunning, profileReady, lastActivityAt, obsidianVaults } = require('./profiles');
 const { installs, availableTargets, openAccount, openSession, signIn, isLaunchOnly } = require('./targets');
@@ -18,8 +18,10 @@ const obsidian = require('../hub/obsidian');
 const { MEMORY_DIR, recentEvents } = require('../hub/files');
 const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
+const { createForecast } = require('./forecast');
 
 const LIVE_INTERVAL_MS = 4000;
+const ALERT_CHECK_MS = 60 * 1000;
 const NOTES_SHOWN = 200;
 const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22000;
 const CLEAR = '#00000000';
@@ -36,6 +38,8 @@ let detection;
 let curator;
 let updater;
 let sync;
+let forecast;
+const notifications = new Set();
 
 const vaultDir = () => store.get().memory.dir || MEMORY_DIR;
 const obsidianRoot = () => obsidian.vaultRoot(store.get().memory.obsidianDir);
@@ -101,16 +105,33 @@ async function overview() {
   }));
 }
 
+// In the app a toast is enough; otherwise a system notification that opens the Forecast page.
+function announce(alerts) {
+  for (const { title, body } of alerts) {
+    if (win?.isFocused()) { win.webContents.send('toast', `${title}. ${body}`); continue; }
+    const note = new Notification({ title, body });
+    notifications.add(note);
+    note.on('click', () => { win.show(); win.focus(); win.webContents.send('navigate', 'forecast'); });
+    note.on('close', () => notifications.delete(note));
+    note.show();
+  }
+}
+
 // Short polling: lockfile checks are cheap and transcript reads are incremental, so a fixed tick
 // is simpler and more dependable than recursive file watchers on Windows.
 function startLiveUpdates() {
   let lastStatus = '';
+  let lastAlertCheck = 0;
   const tick = async () => {
     const accounts = usageAccounts();
     detection.watchSignIn(accounts);
     const changed = await usage.refresh(accounts);
     const view = await overview();
     if (store.get().crew.connected) crew.publish(store.get(), view, usage.sessions(accounts));
+    if (store.get().limitAlerts !== false && usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
+      lastAlertCheck = Date.now();
+      try { announce(forecast.alerts(accounts, view)); } catch (err) { console.error('Forecast alerts failed:', err.message); }
+    }
     const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
     lastStatus = status;
@@ -127,6 +148,7 @@ function registerIpc() {
     return config;
   });
   ipcMain.handle('accounts:overview', overview);
+  ipcMain.handle('forecast:get', async () => forecast.evaluate(usageAccounts(), await overview()));
   const accountOf = id => store.get().accounts.find(a => a.id === id);
   ipcMain.handle('accounts:targets', (_e, id) => availableTargets(accountOf(id), store.get().accounts));
   ipcMain.handle('accounts:blank', (_e, provider, ownProfile) => blankAccount(provider, store.get().accounts, ownProfile));
@@ -212,6 +234,7 @@ app.whenReady().then(async () => {
   store = createStore(path.join(app.getPath('userData'), 'config.json'));
   await store.load();
   usage = createUsage(path.join(app.getPath('userData'), 'usage-cache.json'));
+  forecast = createForecast({ file: path.join(app.getPath('userData'), 'forecast.json'), hourly: (accounts, since) => usage.hourly(accounts, since), stretches: (accounts, since) => usage.stretches(accounts, since) });
   sync = createSync({
     store, usage, accounts: usageAccounts, onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
     tokenFile: path.join(app.getPath('userData'), 'sync-token.bin'), cacheFile: path.join(app.getPath('userData'), 'sync-devices.json'),
