@@ -24,18 +24,21 @@ function burnPerHour(load, now) {
 function advise(windows, tokens) {
   const cost = {};
   const after = {};
+  const unknown = [];
   let status = null;
   let until = 0;
   const worsen = next => { if (!status || ORDER.indexOf(next) > ORDER.indexOf(status)) status = next; };
   for (const w of windows) {
     if (w.status === 'limited') { worsen('paused'); until = Math.max(until, w.resetsAt); continue; }
+    if (!tokens) continue;
     const k = w.k || w.learned?.k;
-    if (!k || !tokens) continue;
+    if (!k) { unknown.push(w.minutes); continue; }
     cost[w.minutes] = tokens / k;
     after[w.minutes] = (w.projected ?? w.percent) + cost[w.minutes];
     if (after[w.minutes] >= 100) { worsen('wait'); until = Math.max(until, w.resetsAt); } else worsen(after[w.minutes] > COMFORT ? 'tight' : 'go');
   }
-  return { status: status || 'unknown', cost, after, until };
+  if (unknown.length && (status === 'go' || status === 'tight')) status = 'unknown';
+  return { status: status || 'unknown', cost, after, until, unknown };
 }
 
 module.exports = { JOB_HOURS, burnPerHour, advise };

@@ -15,6 +15,7 @@ const OTHER = { id: 'other', name: 'VS Code & CLI' };
 
 let root;
 let loading = false;
+let requestId = 0;
 
 // Account tabs come from config and all-time data, so they never change with the range.
 function accountOptions() {
@@ -101,7 +102,7 @@ function breakdown() {
 }
 
 function kpi(icon, label, value, foot) {
-  return `<div class="card kpi"><div class="label">${icon}${label}</div><div class="value">${value}</div><div class="foot">${foot}</div></div>`;
+  return `<div class="card kpi"><div class="label">${icon}${label}</div><div class="value">${value}</div>${foot ? `<div class="foot">${foot}</div>` : ''}</div>`;
 }
 
 function body() {
@@ -117,9 +118,9 @@ function body() {
 
   return `
     <div class="kpis">
-      ${kpi(ICONS.token, 'Tokens', fmt.tokens(t.total), `${fmt.tokens(t.output)} output`)}
-      ${kpi(ICONS.model, 'Top model', data.topModel ? esc(data.topModel.model) : '—', data.topModel ? `${fmt.percent(data.topModel.share)} of responses` : '&nbsp;')}
-      ${kpi(ICONS.clock, 'Active time', d.h ? `${d.h}<small>h</small> ${d.m}<small>m</small>` : `${d.m}<small>m</small>`, '&nbsp;')}
+      ${kpi(ICONS.token, 'Tokens', fmt.tokens(t.total))}
+      ${kpi(ICONS.model, 'Top model', data.topModel ? esc(data.topModel.model) : '—', data.topModel && `${fmt.percent(data.topModel.share)} of responses`)}
+      ${kpi(ICONS.clock, 'Active time', d.h ? `${d.h}<small>h</small> ${d.m}<small>m</small>` : `${d.m}<small>m</small>`)}
       ${kpi(ICONS.chat, 'Sessions', t.sessions.toLocaleString(), fmt.count(t.messages, 'response'))}
     </div>
 
@@ -196,31 +197,43 @@ const scopeChoice = () => (sharing() ? segmented('scope', SCOPES, state.usage.sc
 
 export function render() {
   const u = state.usage;
+  const data = state.usageData;
+  const hasUsage = data && (data.totals.messages || data.totals.sessions || data.totals.activeMs);
   const accounts = [{ value: 'all', label: 'All' }, ...accountOptions().map(a => ({ value: a.id, label: a.name, dot: a.color }))];
   root.innerHTML = `
-    <div class="page-head"><h1>Usage</h1>${state.usageData ? `<span class="info-tip" data-tip="${tip(`${state.usageData.scope === 'all' ? 'Claude Code and Codex sessions on every device you share usage from.' : 'Claude Code and Codex sessions on this PC.'} Chat conversations aren't stored locally. Updated ${fmt.time(state.usageData.generatedAt, { hour: 'numeric', minute: '2-digit' })}.`)}" aria-label="About this data">${ICONS.info}</span>` : ''}</div>
+    <div class="page-head"><h1>Usage</h1>${data?.approximate ? `<span class="badge" data-tip="${tip('Remote usage is estimated where a snapshot bucket crosses the start of this range.')}">Partial estimates</span>` : `<span class="info-tip" data-tip="${tip('Claude Code and Codex sessions.')}" aria-label="About this data">${ICONS.info}</span>`}</div>
     <div class="filters">
       ${scopeChoice()}
       ${segmented('account', accounts, u.account)}
       <span class="spacer"></span>
       ${segmented('range', RANGES, u.range)}
     </div>
-    <div class="usage-body stack ${loading ? 'is-loading' : ''}">${!state.usageData ? placeholders() : state.usageData.totals.sessions ? body() : `<div class="empty-card">${u.range === 'all' ? 'No usage yet. Sessions show up here once you use Claude Code or Codex.' : 'Nothing in this range'}</div>`}</div>`;
+    <div class="usage-body stack ${loading ? 'is-loading' : ''}">${!data ? placeholders() : hasUsage ? body() : `<div class="empty-card">${u.range === 'all' ? 'No usage yet' : 'Nothing in this range'}</div>`}</div>`;
   drawCharts();
 }
 
 export async function load() {
+  const id = ++requestId;
   loading = true;
   if (!state.usageData) render();
   try {
-    state.sync = await api.sync.status();
-    if (!sharing()) state.usage.scope = 'device';
-    state.usageData = await api.usage({ scope: state.usage.scope, account: state.usage.account, range: state.usage.range });
+    const sync = await api.sync.status();
+    if (id !== requestId) return;
+    state.sync = sync;
+    const u = state.usage;
+    if (u.scope === 'all' && !sharing()) Object.assign(u, { scope: 'device', account: 'all' });
+    const data = await api.usage({ scope: u.scope, account: u.account, range: u.range });
+    if (id !== requestId) return;
+    if (u.scope === 'all' && data.scope !== 'all') Object.assign(u, { scope: 'device', account: 'all' });
+    if (data.scope === 'all' && u.account !== 'all' && !data.accounts.some(a => a.id === u.account)) {
+      u.account = 'all';
+      return load();
+    }
+    state.usageData = data;
   } catch {
-    toast('Could not read usage data', { kind: 'error' });
+    if (id === requestId) toast('Could not read usage data', { kind: 'error' });
   }
-  loading = false;
-  render();
+  if (id === requestId) { loading = false; render(); }
 }
 
 export function mount(el) {

@@ -71,11 +71,11 @@ const largestFirst = list => list.sort((a, b) => b.total - a.total);
 const sourceList = totals => largestFirst([...totals].map(([name, total]) => ({ name, total })));
 
 // Responses by hour for the last week and by day for the last year; `add` takes a time and how many responses fell on it.
-function createRhythm(now) {
+function createRhythm(now, previous) {
   const weekStart = startOfDay(now) - 6 * DAY;
-  const week = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const week = previous?.week.map(row => [...row]) || Array.from({ length: 7 }, () => new Array(24).fill(0));
   const daysStart = startOfBucket(now, 'week') - (YEAR_WEEKS - 1) * 7 * DAY;
-  const days = new Array(Math.round((startOfDay(now) - daysStart) / DAY) + 1).fill(0);
+  const days = previous ? [...previous.days] : new Array(Math.round((startOfDay(now) - daysStart) / DAY) + 1).fill(0);
   const add = (t, responses = 1) => {
     if (t > now) return;
     if (t >= weekStart) week[Math.floor((startOfDay(t) - weekStart) / DAY)][new Date(t).getHours()] += responses;
@@ -109,7 +109,7 @@ function buildTimeline(points, range, since, first, now) {
   return { unit, buckets };
 }
 
-function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = {}, now = Date.now()) {
+function aggregate(records, ctx, accounts, { account = 'all', range = '30d', keyOf = id => id } = {}, now = Date.now()) {
   const since = rangeStart(range, now);
   const totals = emptyTotals();
   const perAccount = {};
@@ -124,7 +124,7 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
   let first = Infinity;
 
   for (const [file, rec] of Object.entries(records)) {
-    const acct = attribute(file, rec, ctx, accounts);
+    const acct = keyOf(attribute(file, rec, ctx, accounts));
     const mine = account === 'all' || account === acct;
     const isSubagent = file.includes(`${path.sep}subagents${path.sep}`);
     const pa = (perAccount[acct] ||= { total: 0, output: 0, messages: 0, activeMs: 0 });
@@ -136,7 +136,7 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
       if (seen.has(id)) continue;
       seen.add(id);
       if (mine) addResponse(t);
-      if (t < since) continue;
+      if (t < since || t > now) continue;
       const tokens = input + cacheWrite + cacheRead + output;
       pa.total += tokens; pa.output += output; pa.messages++;
       if (!mine) continue;
@@ -185,5 +185,5 @@ function aggregate(records, ctx, accounts, { account = 'all', range = '30d' } = 
 }
 
 module.exports = {
-  aggregate, buildTimeline, createRhythm, largestFirst, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
+  aggregate, buildTimeline, createRhythm, emptyTotals, largestFirst, overlap, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
 };

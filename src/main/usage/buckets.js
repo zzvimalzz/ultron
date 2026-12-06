@@ -4,7 +4,7 @@
 const path = require('path');
 const { attribute } = require('./attribution');
 const {
-  buildTimeline, createRhythm, largestFirst, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
+  buildTimeline, createRhythm, emptyTotals, largestFirst, overlap, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
 } = require('./aggregate');
 
 const KEEP_DAYS = 400;
@@ -19,11 +19,12 @@ const WORK_LENGTH = 7;
 
 function snapshotUsage(records, ctx, accounts, keyOf, now = Date.now()) {
   const since = now - KEEP_DAYS * DAY;
+  const hourlySince = startOfDay(now - HOURLY_MS);
   const rows = new Map();
   const work = new Map();
   const seen = new Set();
   const counted = new Set();
-  const bucketOf = t => (now - t < HOURLY_MS ? startOfBucket(t, 'hour') : startOfDay(t));
+  const bucketOf = t => (t >= hourlySince ? startOfBucket(t, 'hour') : startOfDay(t));
   const entry = (map, id, blank) => {
     const key = id.join('|');
     if (!map.has(key)) map.set(key, [...id, ...blank]);
@@ -44,7 +45,7 @@ function snapshotUsage(records, ctx, accounts, keyOf, now = Date.now()) {
     };
 
     for (const [t, model, input, cacheWrite, cacheRead, output, id] of rec.msgs) {
-      if (t < since || seen.has(id)) continue;
+      if (t < since || t > now || seen.has(id)) continue;
       seen.add(id);
       const row = rowFor(t, prettyModel(model));
       row[3] += input; row[4] += cacheWrite; row[5] += cacheRead; row[6] += output; row[7]++;
@@ -63,7 +64,7 @@ function snapshotUsage(records, ctx, accounts, keyOf, now = Date.now()) {
       workFor(rec.blocks[0][0])[5]++;
     }
   }
-  return { rows: [...rows.values()], work: [...work.values()] };
+  return { rows: [...rows.values()], work: [...work.values()], hourlySince };
 }
 
 const shaped = (length, textAt) => row => Array.isArray(row) && row.length === length
@@ -73,23 +74,32 @@ const isWork = shaped(WORK_LENGTH, [1, 2, 3]);
 
 // `devices` are snapshots: { deviceId, name, updatedAt, accounts: { key: { name, provider, color } }, rows, work }.
 // The result has the shape the Usage page reads. A device that predates `work` adds to everything except projects and sources.
-function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.now()) {
+function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.now(), local) {
   const since = rangeStart(range, now);
-  const totals = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0, total: 0, messages: 0, sessions: 0, activeMs: 0 };
-  const perAccount = {};
-  const lastActivity = {};
-  const accounts = {};
-  const models = new Map();
-  const projects = new Map();
-  const sources = new Map();
-  const points = [];
-  const perDevice = [];
-  const { rhythm, add: addResponses } = createRhythm(now);
-  const inRange = t => t + (now - t < HOURLY_MS ? HOUR : DAY) > since;
-  let first = Infinity;
+  const totals = local ? { ...local.totals } : emptyTotals();
+  const perAccount = Object.fromEntries(Object.entries(local?.perAccount || {}).map(([id, stats]) => [id, { ...stats }]));
+  const lastActivity = { ...local?.lastActivity };
+  const accounts = { ...local?.accounts };
+  const models = new Map(local?.models.map(m => [m.model, { ...m }]));
+  const projects = new Map(local?.projects.map(p => [p.name, { ...p }]));
+  const sources = new Map(local?.sources.map(s => [s.name, s.total]));
+  const points = local?.timeline.buckets.flatMap(b => Object.entries(b.byAccount).map(([acct, stat]) => ({ t: b.t, acct, tokens: stat.total, output: stat.output }))) || [];
+  const perDevice = local ? [{ id: local.deviceId, name: local.name, total: totals.total, activeMs: totals.activeMs }] : [];
+  const { rhythm, add: addResponses } = createRhythm(now, local?.rhythm);
+  let first = points[0]?.t ?? Infinity;
+  let approximate = false;
 
   for (const device of devices) {
     const mine = { id: device.deviceId, name: device.name, updatedAt: device.updatedAt, total: 0, activeMs: 0 };
+    const reportedAt = Number.isFinite(device.updatedAt) ? device.updatedAt : now;
+    const hourlySince = Number.isFinite(device.hourlySince) ? device.hourlySince : startOfBucket(reportedAt - HOURLY_MS, 'hour');
+    // The latest bucket only contains activity up to the snapshot time, even if the PC has since gone offline.
+    const fraction = t => {
+      if (t > now || t > reportedAt) return 0;
+      if (t >= since) return 1;
+      const end = Math.min(t + (t >= hourlySince ? HOUR : DAY), reportedAt);
+      return end > t ? overlap(t, end - t, since, now) / (end - t) : 0;
+    };
     for (const [key, info] of Object.entries(device.accounts || {})) {
       if (accounts[key]) continue;
       // Two different accounts with one name get told apart by the device they live on.
@@ -97,15 +107,20 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
       accounts[key] = { id: key, ...info, name: taken ? `${info.name} · ${device.name}` : info.name };
     }
     for (const row of device.rows.filter(isRow)) {
-      const [t, key, model, input, cacheWrite, cacheRead, output, messages, activeMs, sessions] = row;
-      if (account === 'all' || account === key) addResponses(t, messages);
-      if (!inRange(t)) continue;
+      const [t, key, model] = row;
+      const selected = account === 'all' || account === key;
+      if (selected) addResponses(t, row[7]);
+      const part = fraction(t);
+      if (!part) continue;
+      const [input, cacheWrite, cacheRead, output, messages, activeMs, sessions] = row.slice(3).map(value => Math.round(value * part));
       const tokens = input + cacheWrite + cacheRead + output;
       const pa = (perAccount[key] ||= { total: 0, output: 0, messages: 0, activeMs: 0 });
       pa.total += tokens; pa.output += output; pa.messages += messages; pa.activeMs += activeMs;
       lastActivity[key] = Math.max(lastActivity[key] || 0, t);
-      if (account !== 'all' && account !== key) continue;
-      first = Math.min(first, t);
+      if (!selected) continue;
+      approximate ||= part < 1;
+      const at = Math.max(t, since);
+      first = Math.min(first, at);
       totals.input += input; totals.cacheWrite += cacheWrite; totals.cacheRead += cacheRead; totals.output += output;
       totals.total += tokens; totals.messages += messages; totals.sessions += sessions; totals.activeMs += activeMs;
       mine.total += tokens; mine.activeMs += activeMs;
@@ -114,14 +129,17 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
         m.total += tokens; m.output += output; m.messages += messages;
         models.set(model, m);
       }
-      if (tokens) points.push({ t, acct: key, tokens, output });
+      if (tokens) points.push({ t: at, acct: key, tokens, output });
     }
     for (const [t, key, name, source, tokens, sessions, lastActive] of (Array.isArray(device.work) ? device.work : []).filter(isWork)) {
-      if (!inRange(t) || (account !== 'all' && account !== key)) continue;
+      const part = fraction(t);
+      if (!part || (account !== 'all' && account !== key)) continue;
+      approximate ||= part < 1;
       const p = projects.get(name) || { name, total: 0, sessions: 0, lastActive: 0 };
-      p.total += tokens; p.sessions += sessions; p.lastActive = Math.max(p.lastActive, lastActive);
+      const included = Math.round(tokens * part);
+      p.total += included; p.sessions += Math.round(sessions * part); p.lastActive = Math.max(p.lastActive, lastActive);
       projects.set(name, p);
-      sources.set(source, (sources.get(source) || 0) + tokens);
+      sources.set(source, (sources.get(source) || 0) + included);
     }
     perDevice.push(mine);
   }
@@ -132,7 +150,7 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
     scope: 'all',
     range,
     totals,
-    topModel: top ? { model: top.model, share: top.messages / totals.messages } : null,
+    topModel: top && totals.messages ? { model: top.model, share: top.messages / totals.messages } : null,
     models: largestFirst([...models.values()]),
     timeline: buildTimeline(points, range, since, first, now),
     rhythm,
@@ -142,6 +160,7 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
     lastActivity,
     accounts: Object.values(accounts),
     devices: largestFirst(perDevice),
+    approximate,
   };
 }
 

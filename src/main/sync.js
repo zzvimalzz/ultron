@@ -4,6 +4,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const { claudeAccountId } = require('./profiles');
+const { readJson, writeJson } = require('../hub/files');
 const { fromRows, isRow } = require('./usage/buckets');
 
 const SYNC_MS = 10 * 60 * 1000;
@@ -16,49 +17,53 @@ const OTHER_NAME = 'VS Code & CLI';
 const hmac = (token, text) => crypto.createHmac('sha256', token).update(text).digest('hex').slice(0, 32);
 const identityOf = a => (a.provider === 'claude' && claudeAccountId(a)) || a.emailHash;
 
-const readJson = (file, fallback) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
-
 function validUrl(text) {
-  const url = new URL(text);
+  if (!text) return '';
+  let url;
+  try { url = new URL(text); } catch { throw new Error('Enter a valid server URL'); }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.protocol !== 'https:' && !(local && url.protocol === 'http:')) throw new Error('The server URL must start with https://');
   return url.origin + url.pathname.replace(/\/+$/, '');
 }
 
 function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onChange }) {
-  let others = readJson(cacheFile, []).filter(d => d && Array.isArray(d.rows));
-  let status = { lastSyncAt: 0, error: '' };
-  let running = null;
-
   const settings = () => store.get().sync;
-  const hasToken = () => fs.existsSync(tokenFile);
-  const token = () => { try { return secrets.decrypt(fs.readFileSync(tokenFile)); } catch { return ''; } };
-  const ready = () => settings().enabled && Boolean(settings().url) && hasToken();
+  const readToken = () => { try { return secrets.decrypt(fs.readFileSync(tokenFile)); } catch { return ''; } };
+  const emptyCache = key => ({ key, devices: [], forgotten: [], lastSyncAt: 0 });
+  const connect = ({ enabled, url }, secret, queue = Promise.resolve()) => ({
+    enabled, url, secret, queue, key: url && secret ? hmac(secret, `device-sync-cache:${url}`) : '',
+  });
+  let connection = connect(settings(), readToken());
+  const saved = readJson(cacheFile, null);
+  let cache = connection.key && saved?.key === connection.key && Array.isArray(saved.devices) && Array.isArray(saved.forgotten) ? saved : emptyCache(connection.key);
+  let error = '';
 
-  function keyOf(secret) {
-    const identities = new Map(accounts().map(a => {
+  const ready = () => connection.enabled && Boolean(connection.key);
+  const others = () => ready() ? cache.devices.filter(d => !cache.forgotten.includes(d.deviceId)) : [];
+  const persist = () => { try { writeJson(cacheFile, cache); } catch { /* Keep the in-memory state if the cache can't be written. */ } };
+
+  function keyOf(secret, list) {
+    const identities = new Map(list.map(a => {
       const identity = identityOf(a);
       return [a.id, identity ? `${a.provider}:${identity}` : `${store.get().deviceId}:${a.id}`];
     }));
     return id => hmac(secret, identities.get(id) || 'other');
   }
 
-  async function snapshot(secret) {
-    const list = accounts();
-    const key = keyOf(secret);
-    const { rows, work } = await usage.snapshot(list, key);
-    const used = new Set(rows.map(r => r[1]));
-    const names = Object.fromEntries(list.filter(a => used.has(key(a.id))).map(a => [key(a.id), { name: a.name, provider: a.provider, color: a.color }]));
+  function accountNames(list, key, used) {
+    const names = Object.fromEntries(list.map(a => [key(a.id), { name: a.name, provider: a.provider, color: a.color }]).filter(([id]) => used.has(id)));
     if (used.has(key('other'))) names[key('other')] = { name: OTHER_NAME, provider: 'claude', color: 0 };
-    return { v: 1, deviceId: store.get().deviceId, name: settings().deviceName || 'This PC', updatedAt: Date.now(), accounts: names, rows, work };
+    return names;
   }
 
-  async function send(method, id, body) {
+  const deviceInfo = () => ({ deviceId: store.get().deviceId, name: settings().deviceName || 'This PC' });
+
+  async function send(current, method, id, body) {
     let res;
     try {
-      res = await fetch(`${settings().url}/v1/devices/${id}`, {
-        method, headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/json' },
-        body: body && JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS),
+      res = await fetch(`${current.url}/v1/devices/${encodeURIComponent(id)}`, {
+        method, headers: { authorization: `Bearer ${current.secret}`, 'content-type': 'application/json' },
+        body: body && JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch {
       throw new Error("Couldn't reach the server");
@@ -67,50 +72,95 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
     if (!res.ok) throw new Error(`The server answered ${res.status}`);
     const reply = await res.json().catch(() => null);
     if (!reply || !Array.isArray(reply.devices)) throw new Error("The server's answer wasn't understood");
-    return reply.devices.filter(d => d && typeof d.deviceId === 'string' && Array.isArray(d.rows) && d.rows.every(isRow));
+    return reply.devices.filter(d => d && typeof d.deviceId === 'string' && typeof d.name === 'string' && Array.isArray(d.rows) && d.rows.every(isRow));
   }
 
   function remember(devices) {
-    others = devices.filter(d => d.deviceId !== store.get().deviceId);
-    try { fs.writeFileSync(cacheFile, JSON.stringify(others)); } catch { /* the cache only speeds up the next start */ }
+    cache.devices = devices.filter(d => d.deviceId !== store.get().deviceId);
+    persist();
+  }
+
+  function enqueue(current, action) {
+    const task = current.queue.then(() => { if (current === connection) return action(); });
+    current.queue = task.catch(() => {});
+    return task;
   }
 
   function syncNow() {
-    running ||= (async () => {
-      if (!ready()) {
-        status = { ...status, error: settings().enabled ? 'Add the server URL and token' : '' };
-        return;
-      }
+    if (!ready()) return Promise.resolve();
+    const current = connection;
+    current.upload ||= enqueue(current, async () => {
       try {
-        const snap = await snapshot(token());
-        remember(await send('PUT', snap.deviceId, snap));
-        status = { lastSyncAt: Date.now(), error: '' };
+        const list = accounts();
+        const key = keyOf(current.secret, list);
+        const updatedAt = Date.now();
+        const data = await usage.snapshot(list, key, updatedAt);
+        if (current !== connection) return;
+        const names = accountNames(list, key, new Set(data.rows.map(r => r[1])));
+        const snap = { v: 1, ...deviceInfo(), updatedAt, accounts: names, ...data };
+        const devices = await send(current, 'PUT', snap.deviceId, snap);
+        if (current !== connection) return;
+        cache.lastSyncAt = Date.now();
+        error = '';
+        remember(devices);
       } catch (err) {
-        status = { ...status, error: err.message };
+        if (current === connection) error = err.message;
       }
-    })().finally(() => { running = null; onChange(); });
-    return running;
+    }).finally(() => { current.upload = null; if (current === connection) onChange(); });
+    return current.upload;
   }
 
-  async function remove(id) {
+  async function forget(id) {
     if (!ready()) throw new Error('Sync is not set up');
-    remember(await send('DELETE', id));
+    if (!others().some(d => d.deviceId === id)) return view();
+    const current = connection;
+    await enqueue(current, async () => {
+      const devices = await send(current, 'DELETE', id);
+      if (current !== connection) return;
+      if (!cache.forgotten.includes(id)) cache.forgotten.push(id);
+      remember(devices);
+      onChange();
+    });
+    return view();
+  }
+
+  function showForgotten() {
+    cache.forgotten = [];
+    persist();
+    onChange();
+    syncNow();
     return view();
   }
 
   async function merged(options) {
-    const self = await snapshot(token());
-    return fromRows([self, ...others], options);
+    const list = accounts();
+    if (!ready()) return usage.query(list, { ...options, account: 'all' });
+    const current = connection;
+    const now = Date.now();
+    const key = keyOf(current.secret, list);
+    const data = await usage.query(list, { ...options, keyOf: key }, now);
+    if (current !== connection) return usage.query(list, { ...options, account: 'all' });
+    const names = accountNames(list, key, new Set(Object.keys(data.lastActivity)));
+    return fromRows(others(), options, now, { ...data, ...deviceInfo(), accounts: names });
   }
 
   function save({ token: plain, ...patch }) {
     const next = { ...settings(), ...patch };
-    if (patch.url) next.url = validUrl(patch.url);
-    if (plain !== undefined) {
-      if (plain.trim()) fs.writeFileSync(tokenFile, secrets.encrypt(plain.trim()));
+    if (patch.url !== undefined) next.url = validUrl(patch.url.trim());
+    const secret = plain === undefined ? connection.secret : plain.trim();
+    const previous = connection;
+    if (secret !== previous.secret) {
+      if (secret) fs.writeFileSync(tokenFile, secrets.encrypt(secret));
       else fs.rmSync(tokenFile, { force: true });
     }
+    const renamed = next.deviceName !== settings().deviceName;
     store.update({ sync: next });
+    if (renamed || next.enabled !== previous.enabled || next.url !== previous.url || secret !== previous.secret) {
+      connection = connect(next, secret);
+      if (connection.key === previous.key) connection.queue = previous.queue;
+      else { cache = emptyCache(connection.key); persist(); }
+      error = '';
+    }
     syncNow();
     return view();
   }
@@ -118,8 +168,8 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
   function view() {
     const { enabled, url, deviceName } = settings();
     return {
-      enabled, url, deviceName, deviceId: store.get().deviceId, hasToken: hasToken(), ...status,
-      devices: others.map(d => ({ id: d.deviceId, name: d.name, updatedAt: d.updatedAt })),
+      enabled, url, deviceName, hasToken: Boolean(connection.secret), error, lastSyncAt: cache.lastSyncAt, hasForgotten: cache.forgotten.length > 0,
+      devices: others().map(d => ({ id: d.deviceId, name: d.name, updatedAt: d.updatedAt })),
     };
   }
 
@@ -128,7 +178,7 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
     setInterval(syncNow, SYNC_MS);
   }
 
-  return { start, syncNow, merged, save, remove, view };
+  return { start, syncNow, merged, save, forget, showForgotten, view };
 }
 
 module.exports = { createSync };

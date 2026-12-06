@@ -1,16 +1,23 @@
-import { esc, on } from '../lib/dom.js';
+import { $, esc, on } from '../lib/dom.js';
 import { ago } from '../lib/format.js';
 import { brandSVG } from '../lib/mascots.js';
-import { ICONS, button, errorText, onSegment, onSelect, onToggle, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
+import { ICONS, button, errorText, onSegment, onSelect, onToggle, openModal, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
 import { api, state, loadModels, saveConfig } from '../lib/state.js';
 import * as setup from './setup.js';
 
 const THEMES = options([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]);
+const CLOUDFLARE_PROMPT = `Set up Ultron device sync in my Cloudflare account. Carry out the setup and verify it.
+
+1. In a separate local project, set up Cloudflare Wrangler and run npx wrangler whoami. If needed, run npx wrangler login and wait for me to authorize the browser session. Use a dedicated Worker and KV namespace (npx wrangler kv namespace create DEVICES). Bind it as DEVICES in the Wrangler config. Keep an existing working deployment if I already have one.
+2. Use an available Ultron sync Worker or create one with this contract. Authorize both routes using a Bearer token from the Worker secret TOKEN. PUT /v1/devices/<uuid> replaces that device's snapshot. Require snapshot.v to be 1, deviceId to match the route, name to be a string, accounts to be an object, and rows to be an array. Preserve the full valid snapshot, including optional work and hourlySince. DELETE on the same route deletes that UUID's snapshot. Return a JSON object with the devices array after each operation. Reject missing or wrong credentials with 401, limit snapshots to 1 MB and cap the group at 20 devices. Test the Worker locally with synthetic snapshots.
+3. Generate a random 32-byte token locally and deploy it as the TOKEN secret using Wrangler. Keep it in protected local storage and out of chat, logs, command arguments and source control. Set the Worker HTTPS URL and the saved token in Ultron under Settings > Devices on each PC you can access, enable sharing, then click Sync now.
+4. Verify that the endpoint rejects an unauthenticated request, each configured PC shows a successful sync and Usage > All devices lists both PCs. If you can access only one PC, verify it and give me the remaining steps for the other PC. Report the endpoint and what passed.`;
 
 let root;
 let info = { version: '', userData: '' };
 let syncInfo = { enabled: false, devices: [] };
 let obsidianVaults = [];
+let syncBusy = false;
 
 const UPDATE_TEXT = {
   dev: 'Updates only run in the installed app',
@@ -54,20 +61,46 @@ function memoryRows(memory) {
 
 function syncStatus() {
   if (syncInfo.error) return syncInfo.error;
-  return syncInfo.lastSyncAt ? `Synced ${ago(syncInfo.lastSyncAt)}` : 'Not synced yet';
+  if (!syncInfo.url || !syncInfo.hasToken) return 'Add the server URL and token';
+  return syncInfo.lastSyncAt ? `Synced ${ago(syncInfo.lastSyncAt).replace(/^Just now$/, 'just now')}` : 'Not synced yet';
+}
+
+function deviceRows() {
+  return syncInfo.devices.map(d => row(esc(d.name), `<div class="input-row sync-actions"><span class="muted">${ago(d.updatedAt)}</span>${button('Forget', { kind: 'ghost', attrs: `data-sync-forget="${esc(d.id)}" aria-label="Forget ${esc(d.name)}"` })}</div>`)).join('')
+    + (syncInfo.hasForgotten ? row('Forgotten devices', button('Show again', { kind: 'ghost', attrs: 'data-sync-restore' })) : '');
 }
 
 function syncRows() {
-  const rows = [row('Share usage between devices', toggle('sync', syncInfo.enabled, 'Share usage between devices'))];
-  if (!syncInfo.enabled) return rows;
-  const input = (id, attrs) => `<input class="input" id="${id}" style="width:260px" autocomplete="off" spellcheck="false" ${attrs}>`;
-  return [...rows,
-    row('This device', input('sSyncName', `value="${esc(syncInfo.deviceName || '')}" placeholder="Laptop" maxlength="24" aria-label="This device's name"`)),
-    row('Server URL', input('sSyncUrl', `value="${esc(syncInfo.url || '')}" placeholder="https://" aria-label="Sync server URL"`)),
-    row('Token', input('sSyncToken', `type="password" placeholder="${syncInfo.hasToken ? 'Saved' : 'Paste the token'}" aria-label="Sync server token"`)),
-    row('Status', `<div class="input-row"><span class="muted">${esc(syncStatus())}</span>${button('Sync now', { attrs: 'data-sync-now' })}</div>`),
-    ...syncInfo.devices.map(d => row(esc(d.name), `<div class="input-row"><span class="muted">Synced ${ago(d.updatedAt)}</span>${button('Remove', { kind: 'ghost', attrs: `data-sync-remove="${esc(d.id)}"` })}</div>`)),
+  const rows = [
+    row('Share usage between devices', toggle('sync', syncInfo.enabled, 'Share usage between devices')),
+    row('Cloudflare setup', button('Copy agent prompt', { attrs: 'data-sync-guide' })),
   ];
+  if (!syncInfo.enabled) return rows;
+  const input = (name, attrs) => `<input class="input" name="${name}" autocomplete="off" spellcheck="false" ${attrs}>`;
+  return [...rows, `<form class="sync-form" data-sync-form>
+    ${row('Device name', input('deviceName', `value="${esc(syncInfo.deviceName || '')}" placeholder="This PC" maxlength="24" aria-label="Device name"`))}
+    ${row('Server URL', input('url', `value="${esc(syncInfo.url || '')}" placeholder="https://" aria-label="Sync server URL"`))}
+    ${row('Token', input('token', `type="password" placeholder="${syncInfo.hasToken ? 'Saved' : ''}" aria-label="Sync server token"`))}
+    ${row('Status', `<div class="input-row sync-actions"><span class="muted" role="status" data-sync-status>${esc(syncStatus())}</span>${button('Sync now', { attrs: 'type="submit" data-sync-now' })}</div>`)}
+    </form><div data-sync-devices>${deviceRows()}</div>`];
+}
+
+function updateSyncRows() {
+  const status = $('[data-sync-status]', root);
+  if (!status) return;
+  const text = syncStatus();
+  if (status.textContent !== text) status.textContent = text;
+  const list = $('[data-sync-devices]', root);
+  const html = deviceRows();
+  if (list.rendered !== html) { list.innerHTML = html; list.rendered = html; }
+}
+
+export async function refreshSync() {
+  if (syncBusy || !$('[data-sync-status]', root)) return;
+  const latest = await api.sync.status();
+  if (syncBusy || latest.enabled !== syncInfo.enabled) return;
+  syncInfo = latest;
+  updateSyncRows();
 }
 
 const saveMemory = patch => saveConfig({ memory: { ...state.config.memory, ...patch } });
@@ -134,18 +167,48 @@ export function mount(el) {
     if (dir !== null) setFolder(btn.dataset.folder, dir);
   });
   onSelect(root, 'obsidianVault', dir => { if (dir) setFolder('obsidian', dir); });
-  const saveSync = async patch => {
-    try { syncInfo = await api.sync.save(patch); } catch (err) { toast(errorText(err), { kind: 'error' }); }
-    render();
-  };
-  onToggle(root, 'sync', enabled => saveSync({ enabled }));
-  on(root, 'change', '#sSyncName', field => saveSync({ deviceName: field.value.trim() }));
-  on(root, 'change', '#sSyncUrl', field => saveSync({ url: field.value.trim() }));
-  on(root, 'change', '#sSyncToken', field => saveSync({ token: field.value }));
-  on(root, 'click', '[data-sync-now]', async () => { syncInfo = await api.sync.now(); render(); });
-  on(root, 'click', '[data-sync-remove]', async btn => {
-    try { syncInfo = await api.sync.remove(btn.dataset.syncRemove); } catch (err) { toast(errorText(err), { kind: 'error' }); }
-    render();
+  onToggle(root, 'sync', async enabled => {
+    if (syncBusy) return;
+    try { syncInfo = await api.sync.save({ enabled }); render(); } catch (err) { toast(errorText(err), { kind: 'error' }); }
+  });
+  on(root, 'click', '[data-sync-guide]', async () => {
+    try { await navigator.clipboard.writeText(CLOUDFLARE_PROMPT); toast('Agent prompt copied'); }
+    catch { toast('Could not copy the agent prompt', { kind: 'error' }); }
+  });
+  on(root, 'submit', '[data-sync-form]', async (form, event) => {
+    event.preventDefault();
+    if (syncBusy) return;
+    const { deviceName, url, token } = form.elements;
+    const secret = token.value.trim();
+    const patch = { deviceName: deviceName.value.trim(), url: url.value.trim(), ...(secret ? { token: secret } : {}) };
+    syncBusy = true;
+    try {
+      await withSpinner($('[data-sync-now]', form), async () => {
+        syncInfo = await api.sync.save(patch);
+        if (secret && token.value.trim() === secret) token.value = '';
+        token.placeholder = syncInfo.hasToken ? 'Saved' : '';
+        syncInfo = await api.sync.now();
+      });
+    } catch (err) { toast(errorText(err), { kind: 'error' }); }
+    finally { syncBusy = false; updateSyncRows(); }
+  });
+  on(root, 'click', '[data-sync-forget]', btn => {
+    const device = syncInfo.devices.find(d => d.id === btn.dataset.syncForget);
+    if (!device) return;
+    const close = openModal(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="forget-device-title">
+      <div class="modal-head"><h2 id="forget-device-title">Forget ${esc(device.name)}?</h2></div>
+      <div class="modal-body sync-confirm">This deletes its saved usage from the server and hides its future uploads on this PC. Turn off sync on that device to stop uploads.</div>
+      <div class="modal-foot"><span class="spacer"></span>${button('Cancel', { kind: 'ghost', attrs: 'data-close' })}${button('Forget device', { attrs: 'data-confirm-forget' })}</div></div>`);
+    $('#modal [data-close]').focus();
+    $('#modal [data-confirm-forget]').addEventListener('click', async () => {
+      close();
+      try { syncInfo = await api.sync.forget(device.id); updateSyncRows(); }
+      catch (err) { toast(errorText(err), { kind: 'error' }); }
+    }, { once: true });
+  });
+  on(root, 'click', '[data-sync-restore]', async () => {
+    syncInfo = await api.sync.showForgotten();
+    updateSyncRows();
   });
   onToggle(root, 'tidy', async tidy => {
     const first = state.config.accounts.find(a => state.overview[a.id]?.eligible);

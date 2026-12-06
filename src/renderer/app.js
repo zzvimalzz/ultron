@@ -37,7 +37,7 @@ function show(page) {
   if (page !== 'ultron') ultron.leave();
   moveNav();
   $('#scroller').scrollTop = 0;
-  if (page === 'usage' && !state.usageData) usage.load();
+  if (page === 'usage') usage.load();
   else if (page === 'settings') settings.load();
   else if (page === 'forecast') loadForecast();
   else if (page === 'ultron') ultron.load();
@@ -69,7 +69,8 @@ async function refreshLive() {
   state.overview = await api.overview();
   renderSidebar();
   if (current === 'accounts' && !modalOpen()) accounts.render();
-  if (state.usageData) await usage.load();
+  if (current === 'usage' && !modalOpen()) await usage.load();
+  if (current === 'settings') settings.refreshSync();
   if (current === 'forecast' || Date.now() - forecastAt > FORECAST_REFRESH_MS) await loadForecast();
   if (current === 'ultron' && !modalOpen()) await ultron.load();
   setup.refresh();
@@ -99,7 +100,7 @@ async function boot() {
   for (const [name, page] of Object.entries(PAGES)) page.mount($(`#page-${name}`));
   $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.dataset.page)));
   document.addEventListener('keydown', onKey);
-  document.addEventListener('themechange', () => { applyTheme(); if (state.usageData) usage.render(); });
+  document.addEventListener('themechange', applyTheme);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (current === 'usage') usage.render(); });
   editor.mount();
   editor.setEditorListener(async () => { renderSidebar(); await loadTargets(); PAGES[current].render(); setup.refresh(); });

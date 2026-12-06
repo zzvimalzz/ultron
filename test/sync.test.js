@@ -77,18 +77,45 @@ test('malformed rows from a server are ignored', () => {
   assert.deepStrictEqual(fromRows([device('old', { rows: good.rows })], { range: '24h' }, NOW).projects, [], 'a device without project data still adds up');
 });
 
+test('the rolling cutoff clips local usage exactly and estimates only the overlapping part of remote buckets', () => {
+  const now = new Date(2026, 11, 6, 14, 30).getTime();
+  const since = now - DAY;
+  const bucket = since - HOUR / 2;
+  const home = path.join(TEMP, 'project');
+  const records = { 'thread.jsonl': { account: account.id, cwd: home, blocks: [[since - 60000, 120000]], msgs: [
+    [since - 60000, 'model', 100, 0, 0, 0, 'earlier'], [since + 60000, 'model', 100, 0, 0, 0, 'later'],
+  ] } };
+  const options = { range: '24h' };
+  const exact = aggregate(records, noContext, [account], { ...options, keyOf }, now);
+  const local = device('local', exact);
+  const remote = device('remote', { rows: [
+    [bucket, keyOf(account.id), 'model', 200, 0, 0, 0, 2, 0, 0],
+    [bucket, keyOf(account.id), '', 0, 0, 0, 0, 0, 120000, 2],
+  ], work: [[bucket, keyOf(account.id), 'project', 'Other', 200, 2, since + 60000]] }, { updatedAt: now });
+
+  const merged = fromRows([remote], options, now, local);
+  assert.deepStrictEqual([merged.totals.total, merged.totals.activeMs, merged.totals.sessions], [200, 120000, 2]);
+  assert.deepStrictEqual(merged.devices.map(d => [d.id, d.total, d.activeMs]), [['local', 100, 60000], ['remote', 100, 60000]]);
+  assert.strictEqual(merged.projects[0].total, 200);
+  assert.strictEqual(merged.timeline.buckets.reduce((total, b) => total + b.total, 0), 200);
+  assert.strictEqual(merged.approximate, true);
+  const offline = fromRows([{ ...remote, updatedAt: since - 60000 }], options, now, local);
+  assert.deepStrictEqual(offline.totals, exact.totals);
+  assert.strictEqual(offline.approximate, false);
+});
+
 // A sync server in a few lines: it keeps each device's last snapshot and answers with all of them.
-function fakeServer(token) {
+function fakeServer(token, beforePut = async () => {}) {
   const saved = new Map();
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       requests.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
       if (req.headers.authorization !== `Bearer ${token}`) { res.writeHead(401).end(); return; }
       const id = req.url.split('/').pop();
-      if (req.method === 'PUT') saved.set(id, JSON.parse(body));
+      if (req.method === 'PUT') { await beforePut(); saved.set(id, JSON.parse(body)); }
       if (req.method === 'DELETE') saved.delete(id);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ devices: [...saved.values()] }));
     });
@@ -100,9 +127,13 @@ function newDevice(name, accounts, records) {
   const dir = fs.mkdtempSync(path.join(TEMP, 'device-'));
   const config = { deviceId: `${name}-0000-4000-8000-000000000000`, sync: { enabled: false, url: '', deviceName: '' } };
   const store = { get: () => config, update: patch => Object.assign(config, patch) };
-  const usage = { snapshot: (list, key) => Promise.resolve(snapshotUsage(records, noContext, list, key, NOW)) };
+  const usage = {
+    snapshot: async (list, key, now) => snapshotUsage(records, noContext, list, key, now),
+    query: async (list, options, now) => aggregate(records, noContext, list, options, now),
+  };
   const secrets = { encrypt: text => Buffer.from(`sealed:${text}`), decrypt: bytes => bytes.toString().replace('sealed:', '') };
-  return { config, sync: createSync({ store, usage, accounts: () => accounts, tokenFile: path.join(dir, 'token.bin'), cacheFile: path.join(dir, 'devices.json'), secrets, onChange() {} }), dir };
+  const open = () => createSync({ store, usage, accounts: () => accounts, tokenFile: path.join(dir, 'token.bin'), cacheFile: path.join(dir, 'devices.json'), secrets, onChange() {} });
+  return { config, sync: open(), open, dir };
 }
 
 test('two devices share totals through the server and match accounts by email without sending it', async () => {
@@ -130,8 +161,23 @@ test('two devices share totals through the server and match accounts by email wi
     assert.ok(fs.existsSync(path.join(laptop.dir, 'token.bin')), 'the token is kept in its own file, not in the config');
     assert.ok(!JSON.stringify(laptop.config).includes('shared-token'));
 
-    await laptop.sync.remove(desktop.config.deviceId);
+    await laptop.sync.forget(desktop.config.deviceId);
     assert.deepStrictEqual(laptop.sync.view().devices, []);
+    assert.ok(!saved.has(desktop.config.deviceId), 'the stored snapshot is deleted');
+    await desktop.sync.syncNow();
+    await laptop.sync.syncNow();
+    assert.deepStrictEqual(laptop.sync.view().devices, [], 'new uploads stay hidden here');
+    assert.strictEqual((await laptop.sync.merged({ range: '24h' })).totals.total, 1160);
+    const reopened = laptop.open();
+    assert.ok(reopened.view().hasForgotten, 'hidden devices stay hidden across restarts');
+    assert.deepStrictEqual(reopened.view().devices, []);
+    assert.deepStrictEqual(reopened.showForgotten().devices.map(d => d.name), ['Desktop']);
+
+    laptop.sync.save({ url: `${url}/different`, token: 'new-token' });
+    await laptop.sync.syncNow();
+    assert.strictEqual(laptop.sync.view().lastSyncAt, 0);
+    assert.deepStrictEqual(laptop.sync.view().devices, []);
+    assert.deepStrictEqual(laptop.open().view().devices, [], 'a failed connection cannot inherit a different connection’s cache');
   } finally {
     server.close();
   }
@@ -176,5 +222,30 @@ test('a wrong token, an unreachable server and a plain-http URL are reported in 
     assert.throws(() => d.sync.save({ url: 'http://example.org' }), /https/);
   } finally {
     server.close();
+  }
+});
+
+test('an upload already in flight cannot restore data after switching servers', async () => {
+  const entered = Promise.withResolvers();
+  const hold = Promise.withResolvers();
+  const old = await fakeServer('old-token', () => { entered.resolve(); return hold.promise; });
+  const next = await fakeServer('next-token');
+  try {
+    const d = newDevice('desktop', [account], recordsAt([HOUR]));
+    old.saved.set('old-laptop', device('old-laptop', usageOf(recordsAt([2 * HOUR]))));
+    d.sync.save({ enabled: true, url: old.url, token: 'old-token' });
+    const previousUpload = d.sync.syncNow();
+    await entered.promise;
+    d.sync.save({ url: next.url, token: 'next-token' });
+    await d.sync.syncNow();
+    hold.resolve();
+    await previousUpload;
+    assert.deepStrictEqual(d.sync.view().devices, []);
+    assert.strictEqual(d.sync.view().error, '');
+    assert.deepStrictEqual(d.open().view().devices, []);
+  } finally {
+    hold.resolve();
+    old.server.close();
+    next.server.close();
   }
 });

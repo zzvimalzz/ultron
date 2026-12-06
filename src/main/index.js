@@ -211,7 +211,8 @@ function registerIpc() {
   ipcMain.handle('sync:status', () => sync.view());
   ipcMain.handle('sync:save', (_e, patch) => sync.save(patch));
   ipcMain.handle('sync:now', async () => { await sync.syncNow(); return sync.view(); });
-  ipcMain.handle('sync:remove', (_e, id) => sync.remove(id));
+  ipcMain.handle('sync:forget', (_e, id) => sync.forget(id));
+  ipcMain.handle('sync:showForgotten', () => sync.showForgotten());
   ipcMain.handle('dialog:pickFolder', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];

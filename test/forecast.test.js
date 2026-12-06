@@ -177,6 +177,12 @@ test('a job is judged against where each window is heading, and waits for the re
   const paused = advise([win(300, 100, undefined, NOW + HOUR, { status: 'limited' }), ...roomy.slice(1)], 2000);
   assert.deepStrictEqual([paused.status, paused.until], ['paused', NOW + HOUR]);
   assert.strictEqual(advise(roomy, 0).status, 'unknown', 'no size, no estimate');
+
+  const uncalibrated = win(WEEKLY, 97, undefined, NOW + 3 * DAY, { k: 0 });
+  const partial = advise([roomy[0], uncalibrated], 2000);
+  assert.strictEqual(partial.status, 'unknown');
+  assert.deepStrictEqual(partial.unknown, [WEEKLY]);
+  assert.strictEqual(advise([win(300, 95, 99, NOW + HOUR), uncalibrated], 2000).status, 'wait');
 });
 
 test('work is cut into stretches per account and project, and sized from how past runs went', () => {

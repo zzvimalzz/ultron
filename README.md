@@ -76,7 +76,9 @@ Tokens, token mix, top model, active time and sessions, with tokens over time, a
 
 Usage comes from the Claude Code and Codex sessions stored on this PC. Chat conversations in the apps aren't stored locally, so they aren't counted.
 
-**Several PCs?** Ultron can add up usage across devices. Each device gets its own random id and uploads only token totals (hourly for the last week, daily before; by account and model) and, for each project, its folder name and where it ran (desktop app, VS Code or terminal) to a small server you run yourself; no transcripts, full paths or titles leave the PC. Turn it on under **Settings → Devices**, enter a device name, the server URL and a shared token, then switch **Usage** between **This device** and **All devices**, which shows the same cards. Accounts on different devices are matched by a keyed hash of Claude's own account id or the account's email, which the server never sees. The server only has to answer two requests (`PUT` and `DELETE` on `/v1/devices/<id>`, both with a bearer token); a Cloudflare Worker with KV storage does it in about 60 lines, and you host it yourself.
+**Several PCs?** Open **Settings → Devices → Copy agent prompt** and paste it into your coding agent to set up a Cloudflare Worker in your account. You can also use an existing HTTPS server that accepts `PUT` and `DELETE` on `/v1/devices/<id>` with a shared bearer token and returns `{ "devices": [...] }`. On each PC, turn on sharing, enter the server URL and token, and click **Sync now**.
+
+Switch **Usage** to **All devices** to see the combined totals. Local activity uses exact timestamps. Remote snapshots contain hourly or daily totals by account and model, plus project folder names and sources. Ultron marks totals estimated at a partial bucket. **Forget** deletes a device's saved snapshot and hides its subsequent uploads on the current PC. Turn off sharing on the other PC to stop its uploads.
 
 ### Share one memory between agents
 
@@ -147,12 +149,12 @@ npm run package        # writes dist/Ultron-Setup-<version>.exe
 
 ## Privacy
 
-Everything stays on your PC. Ultron has no server and no telemetry.
+Ultron stores data locally by default. Device sharing is optional and uses the server you configure.
 
-- Usage is read from `~/.claude/projects` and `~/.codex/sessions` (and from each account's own CLI folder). Nothing is uploaded.
+- Usage is read from `~/.claude/projects` and `~/.codex/sessions` and from each account's own CLI folder.
 - Plans, models and usage limits come from asking each account's own CLI. No model call is made. A missing CLI falls back to the plan field of its credentials file; nothing else in that file is read.
 - The memory vault is plain Markdown in a folder you choose. Notes that look like secrets are refused.
-- The only requests Ultron makes itself are the update check against this repository's GitHub Releases and, if you turn on device sharing, the usage totals and project folder names it sends to the server you set up. The sync token is stored encrypted with Windows' own protection, in its own file.
+- Device sharing uploads usage totals, device and account labels, models, project folder names and sources. Account matching uses keyed hashes. Transcripts, full paths, session titles and email addresses stay local. Windows protects the saved sync token in its own encrypted file.
 - **Connect agents** edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md` and, for Claude, a `SessionStart` hook). **Disconnect** undoes it.
 
 ## Development

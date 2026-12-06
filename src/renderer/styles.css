@@ -236,6 +236,8 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .mascot-chatgpt { --pivot: 8px 20px; --neck: 8px 14.5px; }
 .mascot .m-all, .mascot .m-torso, .mascot .m-head { transform-box: view-box; transform-origin: var(--pivot); }
 .mascot .m-head { transform-origin: var(--neck, var(--pivot)); }
+/* Clip at the ground even when a leg stretches. */
+.mascot .m-legs { clip-path: inset(-10px -4px var(--ground-inset)) view-box; }
 .mascot .m-leg, .mascot .m-arm { transform-box: fill-box; transform-origin: 50% 0; }
 .mascot .m-eyes, .mascot .m-blink, .mascot .m-cursor, .mascot .m-spark { transform-box: fill-box; transform-origin: center; }
 .mascot .m-all { animation: m-hop var(--idle) ease-in-out infinite var(--phase, 0s); }
@@ -317,8 +319,15 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 @keyframes m-stomp-head { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-0.3px) rotate(1deg); } }
 @keyframes m-stomp { 0%, 55%, 100% { transform: none; } 30% { transform: translateY(-0.8px) scaleY(.8); } }
 @keyframes m-pump { 0%, 50%, 100% { transform: none; } 25% { transform: translateY(-1px) rotate(var(--swing)); } }
-/* Hovering a card makes its mascot wave. */
-.acct:hover .mascot .m-arm-r { animation: m-wave .5s ease-in-out infinite; }
+:is(.acct.working, .gnode.working, .live-card.working) .mascot-chatgpt :is(.m-all, .m-head, .m-leg) { animation: none; }
+:is(.acct.working, .gnode.working, .live-card.working) .mascot-chatgpt .m-arm { animation-name: m-type; }
+:is(.acct.working, .gnode.working, .live-card.working) .mascot-chatgpt .m-chest { animation: m-cursor 1s steps(1) infinite var(--phase, 0s); }
+@keyframes m-type {
+  0%, 65%, 100% { transform: none; }
+  22% { transform: translateY(-0.8px) rotate(var(--swing)); }
+  38% { transform: translateY(0.45px); }
+}
+:is(.acct, .gnode.account):hover .mascot .m-arm-r { animation: m-wave .5s ease-in-out 2; }
 @keyframes m-wave { 0%, 100% { transform: translateY(-1px) rotate(-20deg); } 50% { transform: translateY(-1.3px) rotate(14deg); } }
 .acct.paused .mascot :is(.m-all, .m-torso, .m-head, .m-eyes, .m-arm, .m-leg) { animation: none; }
 
@@ -591,6 +600,10 @@ details.adv .field { margin-top: var(--sp-3); }
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); min-height: 52px; border-top: 1px solid var(--border); }
 .set-row:first-child, .cap + .set-row { border-top: 0; }
 .set-row .t { font-weight: 500; }
+.sync-form, [data-sync-devices]:not(:empty) { border-top: 1px solid var(--border); }
+.sync-form .input { width: min(260px, 58%); }
+.sync-actions { align-items: center; text-align: right; }
+.modal-body.sync-confirm { min-height: 0; }
 .about { display: flex; align-items: center; gap: var(--sp-4); font-weight: 600; }
 
 @media (max-width: 1080px) {
@@ -690,7 +703,6 @@ button.fc-tile:hover { border-color: var(--border-strong); transform: translateY
 .fc-pick { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-small); color: var(--text-2); }
 .fc-pick .select { width: 260px; }
 .fc-pick .info-tip { vertical-align: middle; }
-.fc-hint { flex-basis: 100%; margin: 0; font-size: var(--fs-small); color: var(--text-2); }
 .fc-usual { margin-left: var(--sp-2); padding: 1px var(--sp-2); border-radius: var(--r-pill); background: var(--active); color: var(--text-2); font: 600 11px/16px var(--font); font-style: normal; }
 .fc-usual.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .fc-verdict { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-lg); border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--border));

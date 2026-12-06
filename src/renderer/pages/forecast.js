@@ -176,25 +176,26 @@ function learningCard() {
   </div>`;
 }
 
-const JOB_NOTE = 'A project is sized from your own past runs of it (a run is a stretch of work without a half-hour break); anything new is sized by how many hours it takes at your usual pace. Either way it is priced in percent of each limit with what Ultron has learned about it.';
+const JOB_NOTE = 'Estimates use past project runs or your usual tokens per hour.';
 const SIZE_NOTE = 'Light, typical and heavy are the 25th, 50th and 90th percentile of your past runs of this project: a heavy run is bigger than nine in ten you have done.';
 const SIZES = [['light', 'Light'], ['typical', 'Typical'], ['heavy', 'Heavy']].map(([value, label]) => ({ value, label }));
 const VERDICTS = { go: ['Good to go', 'good'], tight: ['Tight', 'warn'], wait: ['Wait', 'danger'], paused: ['Paused', 'danger'], unknown: ['No estimate', 'muted'] };
-const WOULD = { tight: 'it would be tight', wait: 'it would run out', paused: 'it is paused', unknown: 'there is no estimate yet' };
 const jobLabel = hours => (hours < 1 ? `${hours * 60} min` : `${hours} h`);
 const share = value => (value < 1 ? '<1%' : `${Math.round(value)}%`);
 const spare = a => 100 - Math.max(...Object.values(a.after));
-const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0 };
+const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0, unknown: [] };
 
 // What a job would do to one account, in a sentence.
 function jobDetail(a) {
-  if (a.status === 'unknown') return 'Needs a little more usage history';
-  if (a.status === 'paused') return `Paused until ${fmt.resetTime(a.until)}`;
-  const uses = Object.entries(a.cost).map(([minutes, cost]) => `${share(cost)} of its ${windowName(Number(minutes)).toLowerCase()} limit`).join(' and ');
-  if (a.status === 'wait') {
-    const [minutes] = Object.entries(a.after).find(([, after]) => after >= 100);
-    return `Would pass its ${windowName(Number(minutes)).toLowerCase()} limit · free again ${fmt.resetTime(a.until)}`;
+  const missing = a.unknown.length ? `No ${a.unknown.map(windowName).join(' or ').toLowerCase()} estimate` : '';
+  if (a.status === 'unknown') return missing || 'More usage history needed';
+  if (a.until) {
+    const limits = Object.keys(a.after).filter(minutes => a.after[minutes] >= 100).map(minutes => windowName(Number(minutes)).toLowerCase());
+    const reset = fmt.resetTime(a.until);
+    const detail = a.status === 'paused' ? `Paused until ${reset}` : `Would hit ${limits.join(' and ')} · resets ${reset}`;
+    return missing ? `${detail} · ${missing}` : detail;
   }
+  const uses = Object.entries(a.cost).map(([minutes, cost]) => `${share(cost)} of its ${windowName(Number(minutes)).toLowerCase()} limit`).join(' and ');
   return `Uses ${uses}, leaving ${Math.round(spare(a))}% spare`;
 }
 
@@ -217,16 +218,14 @@ function advisor() {
   if (!list.length) return '';
   const fits = list.filter(r => r.a.status === 'go' || r.a.status === 'tight')
     .sort((x, y) => (x.a.status === 'tight') - (y.a.status === 'tight') || (y.account.id === project?.usual) - (x.account.id === project?.usual) || spare(y.a) - spare(x.a));
-  const soonest = list.filter(r => r.a.until).sort((x, y) => x.a.until - y.a.until)[0];
-  const usual = list.find(r => r.account.id === project?.usual);
+  const soonest = list.filter(r => r.a.until && !r.a.unknown.length).sort((x, y) => x.a.until - y.a.until)[0];
   const what = project ? esc(project.name) : 'it';
   const [{ account, a } = {}] = fits;
   const said = fits.length
-    ? [a.status === 'go' ? 'good' : 'warn', a.status === 'go' ? 'happy' : 'normal', a.status === 'go' ? `Run ${what} now on ${esc(account.name)}` : `${esc(account.name)} can take ${what}, but it will be tight`,
-      `${esc(jobDetail(a))}${usual && usual.account.id !== account.id ? `. ${esc(usual.account.name)} is your usual for ${what}, but ${WOULD[usual.a.status] || 'it is full'}` : ''}`]
+    ? [a.status === 'go' ? 'good' : 'warn', a.status === 'go' ? 'happy' : 'normal', a.status === 'go' ? `Run ${what} now on ${esc(account.name)}` : `${esc(account.name)} can take ${what}, but it will be tight`, '']
     : soonest
       ? ['danger', 'sleepy', `Wait until ${fmt.resetTime(soonest.a.until)}`, `${esc(soonest.account.name)} frees up first, in ${fmt.until(soonest.a.until)}`]
-      : ['muted', 'normal', 'Not enough history yet', 'Use your accounts a little more and Ultron can size a job for you'];
+      : ['muted', 'normal', 'No reliable estimate yet', ''];
   const face = { ...(account || soonest?.account || list[0].account) };
   face.mascot = { ...face.mascot, eyes: said[1] };
   const projects = [{ value: '', label: 'Something new' }, ...known.map(p => ({ value: p.name, label: `${p.name} · ${p.runs} runs` }))];
@@ -237,10 +236,9 @@ function advisor() {
       <div class="fc-pick"><span>Running</span>${select('project', projects, project ? project.name : '')}</div>
       ${project ? `<div class="fc-pick"><span>Size <i class="info-tip" data-tip="${tip(SIZE_NOTE)}" aria-label="What the sizes mean">${ICONS.info}</i></span>${segmented('size', SIZES, jobSize)}</div>`
         : `<div class="fc-pick"><span>Job length</span>${segmented('job', lengths, jobHours)}</div>`}
-      ${project ? `<p class="fc-hint">A ${jobSize} run of ${esc(project.name)} is about ${fmt.tokens(project.sizes[jobSize])} tokens, from ${project.runs} past runs.</p>` : ''}
     </div>
     <div class="fc-verdict tone-${said[0]}"><span class="fc-mascot" style="--account:${colorHex(face.color)}">${mascotSVG(face, 48)}</span>
-      <div><h3>${said[2]}</h3><p>${said[3]}</p></div>${fits.length ? button('Open', { attrs: `data-open="${esc(account.id)}"` }) : ''}</div>
+      <div><h3>${said[2]}</h3>${said[3] ? `<p>${said[3]}</p>` : ''}</div>${fits.length ? button('Open', { attrs: `data-open="${esc(account.id)}"` }) : ''}</div>
     <div class="fc-jobs">${list.map(r => jobRow(r, project)).join('')}</div>
   </div>`;
 }

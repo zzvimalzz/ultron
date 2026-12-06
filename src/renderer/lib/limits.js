@@ -7,7 +7,7 @@ const NAMES = { 300: '5-hour', 10080: 'Weekly' };
 export const windowName = minutes => NAMES[minutes] || (minutes >= 40000 ? 'Monthly' : minutes >= 1440 ? `${Math.round(minutes / 1440)}-day` : `${Math.round(minutes / 60)}-hour`);
 const heat = used => (used >= 90 ? 'hot' : used >= 75 ? 'warm' : '');
 
-export const LIMIT_NOTES = { missing: 'Install the CLI to see usage limits', failed: "Couldn't read usage limits", signin: 'Usage limits need the CLI', other: 'CLI is on a different account' };
+export const LIMIT_NOTES = { missing: 'Install the CLI to see usage limits', failed: 'Usage limits unavailable right now, retrying every 5 min', signin: 'Usage limits need the CLI', other: 'CLI is on a different account' };
 
 function meter(w, checkedAt, forecast) {
   const name = windowName(w.minutes);

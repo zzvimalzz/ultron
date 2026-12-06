@@ -53,7 +53,7 @@ function accountNode(account, mine) {
   const status = busy ? 'Working' : state.overview[account.id]?.running ? 'Open' : 'Not running';
   return {
     id: `a:${account.id}`, r: 36, cls: `account ${busy ? 'working' : 'idle'}`, style: `--account:${colorHex(account.color)}`, tip: esc(`${account.name} · click to open`),
-    body: `<circle class="gring" r="38"/><circle class="gdisc" r="34"/><g transform="translate(-22 -22)">${mascotSVG(account, 44)}</g>`
+    body: `<circle class="gring" r="38"/><circle class="gdisc" r="34"/>${mascotSVG(account, 44, { centered: true })}`
       + label(56, account.name, 'strong') + label(71, mine.length > 1 ? `${status} · ${mine.length} sessions` : status, 'sub'),
   };
 }

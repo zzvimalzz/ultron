@@ -1,7 +1,7 @@
 {
   "name": "ultron",
   "productName": "Ultron",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "description": "Launcher, live activity map and usage dashboard for Claude and ChatGPT desktop accounts",
   "author": "Ultron",
   "license": "MIT",

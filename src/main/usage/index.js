@@ -52,14 +52,14 @@ function createUsage(cacheFile) {
     try { return await busy; } finally { busy = null; }
   }
 
-  async function query(accounts, options) {
+  async function query(accounts, options, now) {
     if (!ctx) await refresh(accounts);
-    return aggregate(scanner.records(), ctx, accounts, options);
+    return aggregate(scanner.records(), ctx, accounts, options, now);
   }
 
-  async function snapshot(accounts, keyOf) {
+  async function snapshot(accounts, keyOf, now) {
     if (!ctx) await refresh(accounts);
-    return snapshotUsage(scanner.records(), ctx, accounts, keyOf);
+    return snapshotUsage(scanner.records(), ctx, accounts, keyOf, now);
   }
 
   // Null until the first scan has finished, so nobody mistakes "not read yet" for "no usage".

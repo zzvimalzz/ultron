@@ -127,46 +127,50 @@ function accessoryRects(shape, name) {
   return dy ? list.map(([x, y, w, h, f]) => [x, y + dy, w, h, f]) : list;
 }
 
-// Legs are cut off at the ground, so stretching and leaning into it never pushes them through the floor.
-let clips = 0;
-const legsGroup = (legs, fill, shape) => {
-  const id = `mascot-ground-${clips++}`;
-  return `<clipPath id="${id}"><rect x="-4" y="-10" width="24" height="${shape.ground + 10}"/></clipPath>`
-    + `<g class="m-legs" clip-path="url(#${id})">${legs.map(leg => group('m-leg', rects(leg, fill))).join('')}</g>`;
-};
+const legsGroup = (legs, fill) => group('m-legs', legs.map(leg => group('m-leg', rects(leg, fill))).join(''));
 
-function robotSVG(hex, { accessory, eyes }) {
+function robotSVG(hex, { accessory, clothes, eyes }) {
   const colors = { L: lighten(hex, 0.25), B: hex, S: darken(hex, 0.2), D: darken(hex, 0.38), K: darken(hex, 0.82) };
   const hidesEyes = FACE_ACCESSORIES.has(accessory);
   const screen = hidesEyes ? '' : rects(SCREEN_EYES[eyes] || SCREEN_EYES.normal, GLOW) + (eyes === 'normal' ? group('m-cursor', rects(CURSOR, GLOW)) : '');
   const colored = list => list.map(([x, y, w, h, key]) => [x, y, w, h, colors[key]]);
   return group('m-all',
-    legsGroup(ROBOT.legs.map(colored), '', ROBOT)
-    + group('m-torso', paint(ROBOT.torso.rows, ROBOT.torso.top, colors) + rects(ROBOT.chest, GLOW)
+    legsGroup(ROBOT.legs.map(colored), '')
+    + group('m-torso', paint(ROBOT.torso.rows, ROBOT.torso.top, colors) + group('m-chest', rects(ROBOT.chest, GLOW))
       + ROBOT.arms.map((arm, i) => group(`m-arm ${i ? 'm-arm-r' : 'm-arm-l'}`, rects(colored(arm), ''))).join(''))
     + group('m-head', paint(ROBOT.head.rows, ROBOT.head.top, colors) + group('m-eyes', group('m-blink', screen))
-      + rects(accessoryRects(ROBOT, accessory), '')));
+      + rects(clothes, '')));
 }
 
-function figureSVG(shape, hex, { accessory, eyes }) {
+function figureSVG(shape, hex, { accessory, clothes, eyes }) {
   const hidesEyes = FACE_ACCESSORIES.has(accessory);
   const eyeRects = hidesEyes ? '' : EYE_STYLES[eyes].map((style, i) => rects(EYE_SHAPES[style](i ? 10 : 5), INK)).join('');
   const arms = (shape.arms || []).map((arm, i) => group(`m-arm ${i ? 'm-arm-r' : 'm-arm-l'}`, rects(arm, hex))).join('');
-  return group('m-all', legsGroup(shape.legs, darken(hex, 0.22), shape)
+  return group('m-all', legsGroup(shape.legs, darken(hex, 0.22))
     + group('m-torso', rects(shape.body, hex) + rects(shape.shade, darken(hex, 0.22)) + arms
-      + group('m-eyes', group('m-blink', eyeRects)) + rects(accessoryRects(shape, accessory), '')))
+      + group('m-eyes', group('m-blink', eyeRects)) + rects(clothes, '')))
     + (shape.spark ? group('m-spark', rects(shape.spark, GOLD)) : '');
 }
 
-export function mascotSVG({ provider = 'claude', color = 1, hex = colorHex(color), mascot = {} }, size = 64) {
+export function mascotSVG({ provider = 'claude', color = 1, hex = colorHex(color), mascot = {} }, size = 64, { centered = false } = {}) {
   const { accessory = 'none', eyes = 'normal' } = mascot;
   const shape = provider === 'chatgpt' ? ROBOT : BODIES[provider] || BODIES.claude;
   const [w, h] = shape.size;
   const fit = shape.fit || 1;
   const width = Math.round(size * fit);
+  const height = Math.round(width * h / w);
   const kind = shape === ROBOT ? 'chatgpt' : BODIES[provider] ? provider : 'claude';
-  const inner = shape === ROBOT ? robotSVG(hex, { accessory, eyes }) : figureSVG(shape, hex, { accessory, eyes });
-  return `<svg class="mascot mascot-${kind}" viewBox="0 0 ${w} ${h}" width="${width}" height="${Math.round(width * h / w)}" style="--fit:${fit}" shape-rendering="crispEdges" aria-hidden="true">${inner}</svg>`;
+  const clothes = accessoryRects(shape, accessory);
+  const appearance = { accessory, clothes, eyes };
+  const inner = shape === ROBOT ? robotSVG(hex, appearance) : figureSVG(shape, hex, appearance);
+  let position = '';
+  if (centered) {
+    const top = Math.min(shape.head?.top ?? shape.body[0][1], ...[...clothes, ...(shape.spark || [])].map(rect => rect[1]));
+    const scale = Math.min(width / w, height / h);
+    const y = (scale * (h - top - shape.ground) - height) / 2;
+    position = ` x="${-width / 2}" y="${y}"`;
+  }
+  return `<svg class="mascot mascot-${kind}" viewBox="0 0 ${w} ${h}"${position} width="${width}" height="${height}" style="--fit:${fit};--ground-inset:${h - shape.ground}px" shape-rendering="crispEdges" aria-hidden="true">${inner}</svg>`;
 }
 
 export const brandSVG = size => mascotSVG({ hex: '#c7c6c0', mascot: { accessory: 'visor' } }, size);
