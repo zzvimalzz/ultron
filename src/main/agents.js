@@ -13,7 +13,8 @@ const SKILLS = path.join(__dirname, '..', 'hub', 'skills');
 const MARKER = '<!-- Installed by Ultron -->';
 const BLOCK = /\n?<!-- Ultron memory -->[\s\S]*?<!-- \/Ultron memory -->\r?\n?/;
 
-const serverEntry = provider => ({ command: process.execPath, args: [SERVER], env: { ELECTRON_RUN_AS_NODE: '1', ULTRON_PROVIDER: provider } });
+// The provider is an argument because some clients start the server without the entry's env.
+const serverEntry = provider => ({ command: process.execPath, args: [SERVER, provider], env: { ELECTRON_RUN_AS_NODE: '1' } });
 
 function agentHomes(accounts) {
   const key = home => path.resolve(home).toLowerCase();
@@ -46,7 +47,7 @@ function withoutHubTables(toml) {
 
 // TOML literal strings ('...') take Windows paths without escaping.
 function hubTables(entry) {
-  return [`[mcp_servers.${NAME}]`, `command = '${entry.command}'`, `args = ['${entry.args[0]}']`, '',
+  return [`[mcp_servers.${NAME}]`, `command = '${entry.command}'`, `args = [${entry.args.map(a => `'${a}'`).join(', ')}]`, '',
     `[mcp_servers.${NAME}.env]`, ...Object.entries(entry.env).map(([k, v]) => `${k} = '${v}'`)].join('\n');
 }
 
@@ -145,4 +146,4 @@ function connectAgents(accounts, connected, vault) {
   });
 }
 
-module.exports = { connectAgents, writeNodeLauncher, withoutHubTables, setMemoryBlock, setContextHook };
+module.exports = { SERVER, connectAgents, writeNodeLauncher, withoutHubTables, setMemoryBlock, setContextHook };

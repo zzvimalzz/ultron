@@ -61,6 +61,8 @@ test('a steady pace that will not last the week is flagged, with the time it run
   assert.ok(f.hitEarly < f.hitAt && (f.hitLate === null || f.hitLate > f.hitAt), 'the band brackets the estimate');
   assert.ok(f.ease > 0.25 && f.ease < 0.45, `ease ${f.ease}`);
   assert.deepStrictEqual(f.curve.actual.at(-1), [NOW, 50]);
+  const learned = { k: 600, n: 1 };
+  assert.strictEqual(forecastWindow({ window: weekly(10, NOW + 6 * DAY), load, profile, calib: learned, now: NOW }).status, 'early', 'too little used to call it a warning');
 });
 
 test('a light pace is fine, and a used-up or unstarted window says so', () => {
@@ -160,29 +162,46 @@ test('alerts fire once per window, only when the warning is solid, and say when 
   assert.strictEqual(pendingAlerts([account([{ minutes: 300, status: 'ok', percent: 1, resetsAt: NOW + 5 * HOUR }])], names, seen, NOW + 4 * HOUR).length, 0);
 });
 
-test('a job is judged against where each window is heading, and waits for the reset that frees it', () => {
-  const { advise, burnPerHour } = require('../src/main/forecast/advice');
+test('a job fits on what is used now, not on where the whole window is heading', () => {
+  const { advise, newJob, burnPerHour } = require('../src/main/forecast/advice');
   const load = new Map([[NOW - 3 * HOUR, 3000], [NOW - 2 * HOUR, 1000], [NOW - 40 * DAY, 99999]]);
   assert.strictEqual(burnPerHour(load, NOW), 2000, 'only recent hours that were used count');
-  const win = (minutes, percent, projected, resetsAt, extra = {}) => ({ minutes, percent, projected, resetsAt, status: 'ok', k: 1000, ...extra });
-  const roomy = [win(300, 10, 30, NOW + 3 * HOUR), win(WEEKLY, 20, 50, NOW + 3 * DAY)];
-  assert.strictEqual(advise(roomy, 2000).status, 'go');
-  assert.strictEqual(advise(roomy, 2000).cost[300], 2, 'two thousand tokens at a thousand a percent is two percent');
-  const snug = [win(300, 10, 30, NOW + 3 * HOUR), win(WEEKLY, 70, 85, NOW + 3 * DAY)];
-  assert.strictEqual(advise(snug, 8000).status, 'tight');
-  const full = [win(300, 10, 30, NOW + 3 * HOUR), win(WEEKLY, 70, 95, NOW + 3 * DAY)];
-  const wait = advise(full, 8000);
-  assert.strictEqual(wait.status, 'wait');
-  assert.strictEqual(wait.until, NOW + 3 * DAY, 'it waits for the weekly reset, not the 5-hour one');
-  const paused = advise([win(300, 100, undefined, NOW + HOUR, { status: 'limited' }), ...roomy.slice(1)], 2000);
-  assert.deepStrictEqual([paused.status, paused.until], ['paused', NOW + HOUR]);
-  assert.strictEqual(advise(roomy, 0).status, 'unknown', 'no size, no estimate');
+  const win = (minutes, percent, resetsAt, extra = {}) => ({ minutes, percent, resetsAt, status: 'ok', k: 1000, ...extra });
+  const job = (typical, heavy = typical, hours = 1) => ({ typical: typical * 1000, heavy: heavy * 1000, hours });
+  const judge = (windows, size, running) => advise(windows, size, { now: NOW, running });
+  assert.deepStrictEqual(newJob(2, 100), { hours: 2, typical: 200, heavy: 300 });
 
-  const uncalibrated = win(WEEKLY, 97, undefined, NOW + 3 * DAY, { k: 0 });
-  const partial = advise([roomy[0], uncalibrated], 2000);
-  assert.strictEqual(partial.status, 'unknown');
-  assert.deepStrictEqual(partial.unknown, [WEEKLY]);
-  assert.strictEqual(advise([win(300, 95, 99, NOW + HOUR), uncalibrated], 2000).status, 'wait');
+  const fresh = [win(300, 0, 0), win(WEEKLY, 0, NOW + 7 * DAY, { status: 'early', projected: 139 })];
+  assert.strictEqual(judge(fresh, job(2)).status, 'go', 'a week heading past its limit still has room today');
+
+  const roomy = [win(300, 10, NOW + 3 * HOUR), win(WEEKLY, 70, NOW + 3 * DAY)];
+  assert.strictEqual(judge(roomy, job(10, 20)).status, 'go');
+  assert.strictEqual(judge(roomy, job(10, 40)).status, 'tight', 'a heavy run would not finish');
+  const wait = judge(roomy, job(30));
+  assert.deepStrictEqual([wait.status, wait.until], ['wait', NOW + 3 * DAY], 'it waits for the weekly reset, not the 5-hour one');
+  assert.deepStrictEqual(wait.full, [WEEKLY]);
+  assert.strictEqual(judge(roomy, job(10), 20000).status, 'wait', 'what is already running takes its share');
+
+  const resetting = [win(300, 80, NOW + HOUR / 2)];
+  assert.strictEqual(judge(resetting, job(20, 20, 0.25)).status, 'wait', 'a short job lands wholly before the reset');
+  assert.strictEqual(judge(resetting, job(20, 20, 2)).status, 'go', 'most of a long job lands after the reset');
+  const huge = judge(resetting, job(120));
+  assert.deepStrictEqual([huge.status, huge.until, huge.tooBig], ['wait', 0, [300]], 'waiting cannot help a job bigger than a window');
+
+  const paused = judge([win(300, 100, NOW + HOUR, { status: 'limited' }), roomy[1]], job(2));
+  assert.deepStrictEqual([paused.status, paused.until], ['paused', NOW + HOUR]);
+  assert.strictEqual(judge(roomy, job(0)).status, 'unknown', 'no size, no estimate');
+  const uncalibrated = win(WEEKLY, 97, NOW + 3 * DAY, { k: 0 });
+  const partial = judge([roomy[0], uncalibrated], job(2));
+  assert.deepStrictEqual([partial.status, partial.unknown], ['unknown', [WEEKLY]]);
+});
+
+test('room is expiring only when a long window resets soon with enough left over', () => {
+  const { expiring } = require('../src/main/forecast/advice');
+  const week = (projected, resetsAt) => [{ minutes: 300, percent: 0, resetsAt: NOW + HOUR }, { minutes: WEEKLY, percent: 40, projected, resetsAt }];
+  assert.deepStrictEqual(expiring(week(60, NOW + DAY), NOW), { minutes: WEEKLY, unused: 40, resetsAt: NOW + DAY });
+  assert.strictEqual(expiring(week(60, NOW + 3 * DAY), NOW), null, 'still days away');
+  assert.strictEqual(expiring(week(95, NOW + DAY), NOW), null, 'nearly all of it gets used anyway');
 });
 
 test('work is cut into stretches per account and project, and sized from how past runs went', () => {
@@ -192,16 +211,16 @@ test('work is cut into stretches per account and project, and sized from how pas
   // Each run: six replies a minute apart (300 weighted tokens each), then a long quiet gap.
   const run = (start, n, tag) => Array.from({ length: n }, (_, i) => reply(start + i * 60000, `${tag}-${i}`));
   const records = {
-    'one.jsonl': { account: 'a', cwd: '/work/Pomelo', msgs: [...run(NOW, 6, 'r1'), ...run(NOW + 2 * HOUR, 6, 'r2'), ...run(NOW + 4 * HOUR, 10, 'r3'), ...run(NOW + 6 * HOUR, 2, 'quick')] },
-    'twin.jsonl': { account: 'a', cwd: '/work/Pomelo', msgs: run(NOW, 6, 'r1') },
+    'one.jsonl': { account: 'a', cwd: '/work/Orchard', msgs: [...run(NOW, 6, 'r1'), ...run(NOW + 2 * HOUR, 6, 'r2'), ...run(NOW + 4 * HOUR, 10, 'r3'), ...run(NOW + 6 * HOUR, 2, 'quick')] },
+    'twin.jsonl': { account: 'a', cwd: '/work/Orchard', msgs: run(NOW, 6, 'r1') },
     'other.jsonl': { account: 'b', cwd: '/work/Labyrinth', msgs: run(NOW, 6, 'l1') },
   };
   const found = workStretches(records, {}, [], 0);
-  assert.deepStrictEqual(found.a.Pomelo.map(s => s.tokens), [1800, 1800, 3000], 'replies seen in two files count once and a quick question is no stretch');
+  assert.deepStrictEqual(found.a.Orchard.map(s => s.tokens), [1800, 1800, 3000], 'replies seen in two files count once and a quick question is no stretch');
   assert.strictEqual(found.b.Labyrinth.length, 1);
   const projects = projectProfiles(found);
-  assert.deepStrictEqual(projects.map(p => p.name), ['Pomelo'], 'a project with too few runs is left out');
+  assert.deepStrictEqual(projects.map(p => p.name), ['Orchard'], 'a project with too few runs is left out');
   assert.strictEqual(projects[0].runs, 3);
-  assert.deepStrictEqual(projects[0].sizes, { light: 1800, typical: 1800, heavy: 3000 });
+  assert.deepStrictEqual(projects[0].job, { hours: 5 / 60, typical: 1800, heavy: 3000 });
   assert.strictEqual(projects[0].accounts.a.runs, 3);
 });

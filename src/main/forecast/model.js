@@ -6,6 +6,8 @@ const STEP = 15 * 60 * 1000;
 const PROFILE_DAYS = 28;
 // Below this much used, tokens-per-percent is too noisy to trust.
 const MIN_PACE_PERCENT = 3;
+// With less than this used, running out is only where the usual pace points, not a warning yet.
+const EARLY_PERCENT = 25;
 const MAX_POINTS = 90;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -137,7 +139,7 @@ function forecastWindow({ window, load, profile, calib, error, now }) {
   const ahead = mid.projected - window.percent;
   return {
     ...base,
-    status: mid.projected >= 100 ? 'over' : mid.projected >= 80 ? 'tight' : 'ok',
+    status: mid.projected >= 100 ? (window.percent < EARLY_PERCENT ? 'early' : 'over') : mid.projected >= 80 ? 'tight' : 'ok',
     projected: mid.projected,
     hitAt: mid.hit,
     hitEarly: high.hit,

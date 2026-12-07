@@ -5,6 +5,7 @@ export const STATUS = {
   ok: { tone: 'good', label: 'On track' },
   tight: { tone: 'warn', label: 'Getting tight' },
   over: { tone: 'danger', label: 'Will run out' },
+  early: { tone: 'warn', label: 'Fast pace' },
   limited: { tone: 'danger', label: 'Limit reached' },
   idle: { tone: 'muted', label: 'Not started' },
   learning: { tone: 'muted', label: 'Learning' },
@@ -16,10 +17,14 @@ export const CONFIDENCE = { low: 'Low', medium: 'Medium', high: 'High' };
 // This account's forecast windows, by their length in minutes.
 export const forecastOf = id => Object.fromEntries((state.forecast?.accounts.find(a => a.id === id)?.windows || []).map(w => [w.minutes, w]));
 
+// How a window that is heading past its limit falls short of its reset.
+const shortfall = f => `${fmt.span(f.resetsAt - f.hitAt)} before it resets on ${fmt.resetTime(f.resetsAt)}${f.ease >= 0.05 ? ` · ease off about ${Math.round(f.ease * 100)}%` : ''}`;
+
 // The one sentence a window gets, and the line under it when there is something to add.
 export function verdict(f) {
   switch (f.status) {
-    case 'over': return { title: `Runs out ${fmt.resetTime(f.hitAt)}`, sub: `${fmt.span(f.resetsAt - f.hitAt)} before it resets on ${fmt.resetTime(f.resetsAt)}${f.ease >= 0.05 ? ` · ease off about ${Math.round(f.ease * 100)}%` : ''}` };
+    case 'over': return { title: `Runs out ${fmt.resetTime(f.hitAt)}`, sub: shortfall(f) };
+    case 'early': return { title: `At your usual pace, out ${fmt.resetTime(f.hitAt)}`, sub: shortfall(f) };
     case 'tight': return { title: 'Getting close', sub: `Expected ${pct(f.projected)} by ${fmt.resetTime(f.resetsAt)}` };
     case 'ok': return { title: 'On track', sub: `Expected ${pct(f.projected)} by ${fmt.resetTime(f.resetsAt)}` };
     case 'limited': return { title: `Paused until ${fmt.resetTime(f.resetsAt)}`, sub: `${fmt.until(f.resetsAt)} to go` };
@@ -32,6 +37,7 @@ export function verdict(f) {
 export function brief(f) {
   switch (f.status) {
     case 'over': return `Runs out ${fmt.resetTime(f.hitAt)}`;
+    case 'early': return `Usual pace: out ${fmt.resetTime(f.hitAt)}`;
     case 'limited': return `Paused · ${fmt.until(f.resetsAt)}`;
     case 'tight': case 'ok': return `${pct(f.projected)} by ${fmt.resetTime(f.resetsAt)}`;
     case 'idle': return 'Not started';
@@ -42,6 +48,7 @@ export function brief(f) {
 // The line on an account card's meter when its window needs a warning.
 export function hint(f) {
   if (f?.status === 'over') return { tone: 'danger', text: `Runs out ${fmt.resetTime(f.hitAt)}` };
+  if (f?.status === 'early') return { tone: 'warn', text: brief(f) };
   if (f?.status === 'tight') return { tone: 'warn', text: `Heading to ${pct(f.projected)} by reset` };
   return null;
 }

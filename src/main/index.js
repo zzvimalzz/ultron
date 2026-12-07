@@ -1,6 +1,7 @@
 'use strict';
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog, Notification } = require('electron');
 const { createStore, blankAccount } = require('./config');
 const { resolveDataDir, isRunning, profileReady, lastActivityAt, obsidianVaults } = require('./profiles');
@@ -9,7 +10,7 @@ const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
 const { signedIn } = require('../hub/cli');
 const { createUsage } = require('./usage');
-const { connectAgents } = require('./agents');
+const { SERVER, connectAgents } = require('./agents');
 const crew = require('./crew');
 const { createDetection } = require('./detect');
 const { limitsView, limitsNote } = require('./limits');
@@ -27,6 +28,15 @@ const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) 
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
+
+// A client that drops the hub entry's env (ChatGPT's remote exec-server does) starts the server as the app.
+// Run it in Node mode on the same pipes instead of opening a window.
+const hubArg = process.argv.findIndex(arg => path.resolve(arg).toLowerCase() === SERVER.toLowerCase());
+if (hubArg > 0) {
+  const { status } = spawnSync(process.execPath, process.argv.slice(hubArg), { stdio: 'inherit', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  app.exit(status ?? 1);
+  return;
+}
 
 app.setAppUserModelId('app.ultron.launcher');
 if (!app.requestSingleInstanceLock()) app.exit(0);

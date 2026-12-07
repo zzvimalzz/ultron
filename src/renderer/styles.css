@@ -702,7 +702,6 @@ button.fc-tile:hover { border-color: var(--border-strong); transform: translateY
 .fc-picks { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-6); margin-bottom: var(--sp-4); }
 .fc-pick { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-small); color: var(--text-2); }
 .fc-pick .select { width: 260px; }
-.fc-pick .info-tip { vertical-align: middle; }
 .fc-usual { margin-left: var(--sp-2); padding: 1px var(--sp-2); border-radius: var(--r-pill); background: var(--active); color: var(--text-2); font: 600 11px/16px var(--font); font-style: normal; }
 .fc-usual.on { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
 .fc-verdict { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-lg); border: 1px solid color-mix(in srgb, var(--tone) 30%, var(--border));

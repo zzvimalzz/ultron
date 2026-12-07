@@ -2,8 +2,8 @@
 const fs = require('fs');
 const { buildProfile, forecastWindow, trendOf, usedBetween, mergeLoads } = require('./model');
 const { pendingAlerts } = require('./alerts');
-const { JOB_HOURS, burnPerHour, advise } = require('./advice');
-const { projectProfiles, SIZE_QUANTILES } = require('./projects');
+const { JOB_HOURS, burnPerHour, newJob, advise, expiring } = require('./advice');
+const { projectProfiles } = require('./projects');
 const { HOUR, DAY, startOfBucket } = require('../usage/aggregate');
 
 const LOAD_DAYS = 60;
@@ -92,17 +92,19 @@ function createForecast({ file, hourly, stretches }) {
       const lastHour = startOfBucket(now, 'hour');
       const recent = Array.from({ length: 24 }, (_, i) => load.get(lastHour - (23 - i) * HOUR) || 0);
       const burn = burnPerHour(load, now);
+      const running = view[account.id].working ? usedBetween(load, now - HOUR, now, now) : 0;
+      const judge = job => advise(windows, job, { running, now });
       const advice = {
-        lengths: Object.fromEntries(JOB_HOURS.map(hours => [hours, advise(windows, hours * burn)])),
-        projects: Object.fromEntries(projects.map(p => [p.name, Object.fromEntries(Object.keys(SIZE_QUANTILES).map(size => [size, advise(windows, (p.accounts[account.id]?.sizes || p.sizes)[size])]))])),
+        lengths: Object.fromEntries(JOB_HOURS.map(hours => [hours, judge(newJob(hours, burn))])),
+        projects: Object.fromEntries(projects.map(p => [p.name, judge(p.accounts[account.id]?.job || p.job)])),
       };
-      results.push({ id: account.id, days: profile.days, recent: { from: lastHour - 23 * HOUR, tokens: recent }, advice, windows });
+      results.push({ id: account.id, days: profile.days, recent: { from: lastHour - 23 * HOUR, tokens: recent }, advice, expiring: expiring(windows, now), windows });
     }
     const all = mergeLoads(results.map(r => raw[r.id] || new Map()));
     const usual = (profiles.all ||= buildProfile(all, now));
     if (dirty) save();
-    const known = projects.map(({ name, runs, lastActive, sizes, accounts: byAccount }) => ({
-      name, runs, lastActive, sizes, accounts: Object.fromEntries(Object.entries(byAccount).map(([id, a]) => [id, a.runs])),
+    const known = projects.map(({ name, runs, lastActive, accounts: byAccount }) => ({
+      name, runs, lastActive, accounts: Object.fromEntries(Object.entries(byAccount).map(([id, a]) => [id, a.runs])),
     }));
     return { generatedAt: now, accounts: results, projects: known, week: usual.slots, trend: trendOf(all, usual, now) };
   }

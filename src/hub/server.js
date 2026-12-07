@@ -9,7 +9,7 @@ const obsidian = require('./obsidian');
 const { object, text } = require('./schema');
 const { HUB_DIR, MEMORY_DIR, CREW_FILE, SESSIONS_FILE, readJson, writeJson, appendEvent, recentEvents } = require('./files');
 
-const PROVIDER = process.env.ULTRON_PROVIDER || 'claude';
+const PROVIDER = process.argv[2] || 'claude';
 const PROVIDER_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT' };
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const INBOX_DIR = path.join(HUB_DIR, 'inbox');

@@ -9,7 +9,7 @@ const { spawn } = require('child_process');
 const SERVER = path.join(__dirname, '..', 'src', 'hub', 'server.js');
 
 function startHub(home, provider, cwd, extraEnv = {}) {
-  const child = spawn(process.execPath, [SERVER], { cwd, env: { ...process.env, USERPROFILE: home, HOME: home, ULTRON_PROVIDER: provider, ...extraEnv } });
+  const child = spawn(process.execPath, [SERVER, provider], { cwd, env: { ...process.env, USERPROFILE: home, HOME: home, ...extraEnv } });
   const pending = new Map();
   let buffer = '';
   let nextId = 1;

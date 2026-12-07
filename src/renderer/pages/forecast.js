@@ -11,15 +11,14 @@ import { api, state, accountById } from '../lib/state.js';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const URGENCY = { limited: 0, over: 1, tight: 2, ok: 3, learning: 4, idle: 5 };
+const URGENCY = { limited: 0, over: 1, early: 2, tight: 3, ok: 4, learning: 5, idle: 6 };
 const HOUR = 3600000;
 const INFO = 'Ultron reads each account\'s usage limits, learns your weekly rhythm from your past usage, and projects where every window is heading. '
   + 'It checks each forecast against what really happened, so it gets sharper over time. Chat on claude.ai counts toward limits but is not stored locally, so it shows up only as faster-than-expected use.';
 
 let root;
-// What the advisor is asked about: a known project at a size, or a new one at a length.
+// What the advisor is asked about: a known project, or a new one at a length.
 let jobProject = '';
-let jobSize = 'typical';
 let jobHours = 1;
 
 // Every account that has limits, in the user's order: with a forecast, still being read (`note` 'checking'), or without one.
@@ -46,6 +45,7 @@ function banner() {
   const said = {
     limited: ['sleepy', `${name} hit its ${win} limit`, `Back ${fmt.resetTime(w.resetsAt)} · ${fmt.until(w.resetsAt)} to go`],
     over: ['normal', `${name} is on pace to run out of ${win} usage`, `Expected around ${fmt.resetTime(w.hitAt)}, ${fmt.span(w.resetsAt - w.hitAt)} before it resets on ${fmt.resetTime(w.resetsAt)}`],
+    early: ['normal', `${name} is using its ${win} limit fast`, `At your usual pace it runs out around ${fmt.resetTime(w.hitAt)} and resets on ${fmt.resetTime(w.resetsAt)}`],
     tight: ['normal', `${name}'s ${win} usage is getting tight`, `Expected to reach about ${pct(w.projected)} by its reset on ${fmt.resetTime(w.resetsAt)}`],
     ok: ['happy', 'All clear', ''],
   }[w.status] || ['normal', 'Learning your pace', ''];
@@ -100,7 +100,7 @@ function windowPanel(entry, w) {
   return `<div class="fc-win tone-${status.tone}">
     <div class="fc-top">
       ${gauge(w)}
-      <div class="fc-say"><span class="cap">${windowName(w.minutes)}</span><h3${w.status === 'over' ? ` data-tip="${runOutRange(w)}"` : ''}>${esc(say.title)}</h3>${say.sub ? `<p>${esc(say.sub)}</p>` : ''}</div>
+      <div class="fc-say"><span class="cap">${windowName(w.minutes)}</span><h3${w.status === 'over' || w.status === 'early' ? ` data-tip="${runOutRange(w)}"` : ''}>${esc(say.title)}</h3>${say.sub ? `<p>${esc(say.sub)}</p>` : ''}</div>
       <span class="badge ${status.tone}">${status.label}</span>
     </div>
     ${forecasted ? `<div class="chart fc-chart" data-chart="${entry.id}:${w.minutes}"></div>${forecastStats(w)}
@@ -176,56 +176,63 @@ function learningCard() {
   </div>`;
 }
 
-const JOB_NOTE = 'Estimates use past project runs or your usual tokens per hour.';
-const SIZE_NOTE = 'Light, typical and heavy are the 25th, 50th and 90th percentile of your past runs of this project: a heavy run is bigger than nine in ten you have done.';
-const SIZES = [['light', 'Light'], ['typical', 'Typical'], ['heavy', 'Heavy']].map(([value, label]) => ({ value, label }));
+const JOB_NOTE = 'Jobs are sized from past runs of the project, or your usual tokens per hour. Good to go means even a heavy run should finish; '
+  + 'Tight means a typical one fits but a heavy one could stop halfway. Accounts with room about to expire are picked first.';
 const VERDICTS = { go: ['Good to go', 'good'], tight: ['Tight', 'warn'], wait: ['Wait', 'danger'], paused: ['Paused', 'danger'], unknown: ['No estimate', 'muted'] };
 const jobLabel = hours => (hours < 1 ? `${hours * 60} min` : `${hours} h`);
 const share = value => (value < 1 ? '<1%' : `${Math.round(value)}%`);
 const spare = a => 100 - Math.max(...Object.values(a.after));
-const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0, unknown: [] };
+const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0, full: [], tooBig: [], unknown: [] };
+const limitNames = minutes => minutes.map(m => windowName(Number(m)).toLowerCase()).join(' and ');
+const lapses = ({ unused, minutes, resetsAt }) => `${share(unused)} of its ${limitNames([minutes])} limit expires ${fmt.resetTime(resetsAt)}`;
 
 // What a job would do to one account, in a sentence.
 function jobDetail(a) {
   const missing = a.unknown.length ? `No ${a.unknown.map(windowName).join(' or ').toLowerCase()} estimate` : '';
   if (a.status === 'unknown') return missing || 'More usage history needed';
-  if (a.until) {
-    const limits = Object.keys(a.after).filter(minutes => a.after[minutes] >= 100).map(minutes => windowName(Number(minutes)).toLowerCase());
-    const reset = fmt.resetTime(a.until);
-    const detail = a.status === 'paused' ? `Paused until ${reset}` : `Would hit ${limits.join(' and ')} · resets ${reset}`;
+  if (a.status === 'wait' || a.status === 'paused') {
+    const detail = a.status === 'paused' ? `Paused until ${fmt.resetTime(a.until)}`
+      : a.tooBig.length ? `Too big to finish within one ${limitNames(a.tooBig)} limit`
+        : `Would run out of ${limitNames(a.full)} usage${a.until ? ` · resets ${fmt.resetTime(a.until)}` : ''}`;
     return missing ? `${detail} · ${missing}` : detail;
   }
-  const uses = Object.entries(a.cost).map(([minutes, cost]) => `${share(cost)} of its ${windowName(Number(minutes)).toLowerCase()} limit`).join(' and ');
-  return `Uses ${uses}, leaving ${Math.round(spare(a))}% spare`;
+  const uses = Object.entries(a.cost).map(([minutes, cost]) => `${share(cost)} of its ${limitNames([minutes])} limit`).join(' and ');
+  return `Uses ${uses}, leaving ${Math.round(spare(a))}% spare${a.status === 'tight' ? ' · a heavier run could stop halfway' : ''}`;
 }
 
-function jobRow({ account, a }, project) {
+function jobRow({ account, entry, a }, project) {
   const [label, tone] = VERDICTS[a.status];
   const fits = a.status === 'go' || a.status === 'tight';
   const runs = project?.accounts[account.id] || 0;
   const history = !project ? '' : `<em class="fc-usual${account.id === project.usual ? ' on' : ''}" data-tip="${tip(runs ? `${runs} of ${project.runs} past runs of ${project.name}` : `No past runs of ${project.name} on this account`)}">${account.id === project.usual ? 'Your usual' : runs ? `${runs} runs` : 'New here'}</em>`;
+  const expiry = fits && entry.expiring ? `<em class="fc-usual on" data-tip="${tip(lapses(entry.expiring))}">Use it up</em>` : '';
   return `<div class="fc-job tone-${tone}" style="--account:${colorHex(account.color)}"><span class="mini">${mascotSVG(account, 22)}</span>
-    <div><b>${esc(account.name)}</b>${history}<p>${esc(jobDetail(a))}</p></div>
+    <div><b>${esc(account.name)}</b>${history}${expiry}<p>${esc(jobDetail(a))}</p></div>
     <span class="badge ${tone}">${label}</span>${fits ? button('Open', { kind: 'sm', attrs: `data-open="${esc(account.id)}"` }) : ''}</div>`;
 }
 
-// Whether a job should start now, on which account, or wait for a reset. A project Ultron knows is sized from its past runs,
-// and the account that usually runs it is preferred when it can take it.
+// Whether a job should start now, on which account, or wait for a reset. Among the accounts that can finish it, room that is
+// about to expire goes first, then the account that usually runs the project, then the most spare.
 function advisor() {
   const known = (state.forecast.projects || []).map(p => ({ ...p, usual: Object.entries(p.accounts).sort((x, y) => y[1] - x[1])[0]?.[0] }));
   const project = known.find(p => p.name === jobProject);
-  const list = rows().filter(r => r.entry).map(r => ({ ...r, a: (project ? r.entry.advice.projects[project.name]?.[jobSize] : r.entry.advice.lengths[jobHours]) || NO_ADVICE }));
+  const list = rows().filter(r => r.entry).map(r => ({ ...r, a: (project ? r.entry.advice.projects[project.name] : r.entry.advice.lengths[jobHours]) || NO_ADVICE }));
   if (!list.length) return '';
+  const expiresAt = r => r.entry.expiring?.resetsAt ?? Number.MAX_SAFE_INTEGER;
   const fits = list.filter(r => r.a.status === 'go' || r.a.status === 'tight')
-    .sort((x, y) => (x.a.status === 'tight') - (y.a.status === 'tight') || (y.account.id === project?.usual) - (x.account.id === project?.usual) || spare(y.a) - spare(x.a));
+    .sort((x, y) => (x.a.status === 'tight') - (y.a.status === 'tight') || expiresAt(x) - expiresAt(y)
+      || (y.account.id === project?.usual) - (x.account.id === project?.usual) || spare(y.a) - spare(x.a));
   const soonest = list.filter(r => r.a.until && !r.a.unknown.length).sort((x, y) => x.a.until - y.a.until)[0];
   const what = project ? esc(project.name) : 'it';
-  const [{ account, a } = {}] = fits;
+  const [{ account, a, entry } = {}] = fits;
   const said = fits.length
-    ? [a.status === 'go' ? 'good' : 'warn', a.status === 'go' ? 'happy' : 'normal', a.status === 'go' ? `Run ${what} now on ${esc(account.name)}` : `${esc(account.name)} can take ${what}, but it will be tight`, '']
+    ? [a.status === 'go' ? 'good' : 'warn', a.status === 'go' ? 'happy' : 'normal', a.status === 'go' ? `Run ${what} now on ${esc(account.name)}` : `${esc(account.name)} can take ${what}, but it will be tight`,
+      entry.expiring ? lapses(entry.expiring) : '']
     : soonest
       ? ['danger', 'sleepy', `Wait until ${fmt.resetTime(soonest.a.until)}`, `${esc(soonest.account.name)} frees up first, in ${fmt.until(soonest.a.until)}`]
-      : ['muted', 'normal', 'No reliable estimate yet', ''];
+      : list.some(r => r.a.tooBig.length)
+        ? ['danger', 'sleepy', 'Too big to finish in one go', 'Split it into smaller jobs']
+        : ['muted', 'normal', 'No reliable estimate yet', ''];
   const face = { ...(account || soonest?.account || list[0].account) };
   face.mascot = { ...face.mascot, eyes: said[1] };
   const projects = [{ value: '', label: 'Something new' }, ...known.map(p => ({ value: p.name, label: `${p.name} · ${p.runs} runs` }))];
@@ -234,8 +241,7 @@ function advisor() {
     <div class="card-head"><h2>Run it now or wait</h2><span class="info-tip" data-tip="${tip(JOB_NOTE)}" aria-label="How jobs are sized">${ICONS.info}</span></div>
     <div class="fc-picks">
       <div class="fc-pick"><span>Running</span>${select('project', projects, project ? project.name : '')}</div>
-      ${project ? `<div class="fc-pick"><span>Size <i class="info-tip" data-tip="${tip(SIZE_NOTE)}" aria-label="What the sizes mean">${ICONS.info}</i></span>${segmented('size', SIZES, jobSize)}</div>`
-        : `<div class="fc-pick"><span>Job length</span>${segmented('job', lengths, jobHours)}</div>`}
+      ${project ? '' : `<div class="fc-pick"><span>Job length</span>${segmented('job', lengths, jobHours)}</div>`}
     </div>
     <div class="fc-verdict tone-${said[0]}"><span class="fc-mascot" style="--account:${colorHex(face.color)}">${mascotSVG(face, 48)}</span>
       <div><h3>${said[2]}</h3>${said[3] ? `<p>${said[3]}</p>` : ''}</div>${fits.length ? button('Open', { attrs: `data-open="${esc(account.id)}"` }) : ''}</div>
@@ -325,10 +331,6 @@ export function mount(el) {
   on(root, 'click', '[data-open]', openEl => launch(openEl.dataset.open));
   onSegment(root, 'job', hours => {
     jobHours = Number(hours);
-    render();
-  });
-  onSegment(root, 'size', size => {
-    jobSize = size;
     render();
   });
   onSelect(root, 'project', name => {
