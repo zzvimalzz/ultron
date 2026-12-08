@@ -30,40 +30,32 @@ function rows() {
     return [{ account, entry, note: entry ? '' : live.limitsNote }];
   });
 }
-const entries = () => rows().filter(r => r.entry).map(r => r.entry);
 
-// The window closest to trouble, across every account.
-function mostUrgent() {
-  const all = entries().flatMap(entry => entry.windows.map(w => ({ account: accountById(entry.id), w })));
-  return all.sort((x, y) => URGENCY[x.w.status] - URGENCY[y.w.status] || (x.w.hitAt || Infinity) - (y.w.hitAt || Infinity))[0];
-}
-
-function banner() {
-  const { account, w } = mostUrgent();
-  const name = esc(account.name);
-  const win = windowName(w.minutes).toLowerCase();
-  const said = {
-    limited: ['sleepy', `${name} hit its ${win} limit`, `Back ${fmt.resetTime(w.resetsAt)} · ${fmt.until(w.resetsAt)} to go`],
-    over: ['normal', `${name} is on pace to run out of ${win} usage`, `Expected around ${fmt.resetTime(w.hitAt)}, ${fmt.span(w.resetsAt - w.hitAt)} before it resets on ${fmt.resetTime(w.resetsAt)}`],
-    early: ['normal', `${name} is using its ${win} limit fast`, `At your usual pace it runs out around ${fmt.resetTime(w.hitAt)} and resets on ${fmt.resetTime(w.resetsAt)}`],
-    tight: ['normal', `${name}'s ${win} usage is getting tight`, `Expected to reach about ${pct(w.projected)} by its reset on ${fmt.resetTime(w.resetsAt)}`],
-    ok: ['happy', 'All clear', ''],
-  }[w.status] || ['normal', 'Learning your pace', ''];
-  const face = { ...account, mascot: { ...account.mascot, eyes: said[0] } };
-  return `<div class="fc-banner tone-${STATUS[w.status].tone}" role="status">
-    <span class="fc-mascot" style="--account:${colorHex(account.color)}">${mascotSVG(face, 64)}</span>
-    <div><h2>${said[1]}</h2>${said[2] ? `<p>${said[2]}</p>` : ''}</div></div>`;
+// A card's headline speaks for the account's most urgent window, with a second line only where the bars don't already say it.
+function headline(w) {
+  const name = windowName(w.minutes);
+  return {
+    limited: ['sleepy', `${name} limit reached`, `Back ${fmt.resetTime(w.resetsAt)}`],
+    over: ['normal', `${name} is on pace to run out`, verdict(w).sub],
+    early: ['normal', `${name} is being used fast`, verdict(w).sub],
+    tight: ['normal', `${name} is getting tight`],
+    ok: ['happy', 'All clear'],
+    idle: ['normal', 'Not started'],
+  }[w.status] || ['normal', 'Learning your pace'];
 }
 
 function tile({ account, entry, note }) {
   if (note === 'checking') return placeholderTile();
-  const head = `<span class="fc-tile-head"><span class="mini">${mascotSVG(account, 22)}</span><b>${esc(account.name)}</b>${entry ? '<i class="fc-status"></i>' : ''}</span>`;
+  const worst = entry?.windows.reduce((a, w) => (URGENCY[w.status] < URGENCY[a.status] ? w : a));
+  const [eyes, title, sub] = worst ? headline(worst) : [];
+  const face = eyes ? { ...account, mascot: { ...account.mascot, eyes } } : account;
+  const head = `<span class="fc-tile-head"><span class="fc-mascot">${mascotSVG(face, 34)}</span><b>${esc(account.name)}</b></span>`;
   const style = `--account:${colorHex(account.color)}`;
   if (!entry) return `<div class="fc-tile" style="${style}">${head}<p class="fc-off">${esc(LIMIT_NOTES[note])}</p></div>`;
-  const worst = entry.windows.reduce((a, w) => (URGENCY[w.status] < URGENCY[a.status] ? w : a));
   const bars = entry.windows.map(w => `<div class="fc-mini tone-${STATUS[w.status].tone}"><span>${windowName(w.minutes)}</span><b>${esc(brief(w))}</b>`
     + `<div class="fc-track"><i class="ahead" style="width:${Math.min(100, w.projected ?? 0)}%"></i><i style="width:${Math.min(100, w.percent)}%"></i></div></div>`).join('');
-  return `<button class="fc-tile tone-${STATUS[worst.status].tone}" data-jump="${esc(account.id)}" style="${style}">${head}${bars}</button>`;
+  return `<button class="fc-tile tone-${STATUS[worst.status].tone}" data-jump="${esc(account.id)}" style="${style}">${head}
+    <span class="fc-headline"><b>${title}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${bars}</button>`;
 }
 
 const placeholderTile = () => `<div class="fc-tile">${skeleton('55%', '18px')}${skeleton('100%', '30px')}${skeleton('100%', '30px')}</div>`;
@@ -207,7 +199,7 @@ function jobRow({ account, entry, a }, project) {
   const history = !project ? '' : `<em class="fc-usual${account.id === project.usual ? ' on' : ''}" data-tip="${tip(runs ? `${runs} of ${project.runs} past runs of ${project.name}` : `No past runs of ${project.name} on this account`)}">${account.id === project.usual ? 'Your usual' : runs ? `${runs} runs` : 'New here'}</em>`;
   const expiry = fits && entry.expiring ? `<em class="fc-usual on" data-tip="${tip(lapses(entry.expiring))}">Use it up</em>` : '';
   return `<div class="fc-job tone-${tone}" style="--account:${colorHex(account.color)}"><span class="mini">${mascotSVG(account, 22)}</span>
-    <div><b>${esc(account.name)}</b>${history}${expiry}<p>${esc(jobDetail(a))}</p></div>
+    <div><div class="fc-job-name"><b>${esc(account.name)}</b>${history}${expiry}</div><p>${esc(jobDetail(a))}</p></div>
     <span class="badge ${tone}">${label}</span>${fits ? button('Open', { kind: 'sm', attrs: `data-open="${esc(account.id)}"` }) : ''}</div>`;
 }
 
@@ -250,9 +242,8 @@ function advisor() {
 }
 
 // What shows until the first forecast is ready: the page's own shape, never half-filled numbers.
-const loading = () => `<div class="fc-banner tone-muted">${skeleton('84px', '84px')}<div class="fc-lines">${skeleton('280px', '22px')}${skeleton('200px', '14px')}</div></div>
+const loading = () => `<div class="fc-tiles">${[0, 1, 2].map(placeholderTile).join('')}</div>
   <div class="card">${skeleton('100%', '210px')}</div>
-  <div class="fc-tiles">${[0, 1, 2].map(placeholderTile).join('')}</div>
   <div class="card">${skeleton('100%', '360px')}</div>`;
 
 function body() {
@@ -262,9 +253,9 @@ function body() {
     return `<div class="card empty-card">${mascotSVG({ color: 1, mascot: { eyes: 'sleepy' } }, 72)}<b>Nothing to forecast yet</b>`
       + '<span>Forecasts learn from usage limits. Sign in to the Claude or Codex CLI on an account and its windows appear here.</span></div>';
   }
-  const tiles = list.length > 1 ? `<div class="fc-tiles">${list.map(tile).join('')}</div>` : '';
+  const tiles = `<div class="fc-tiles">${list.map(tile).join('')}</div>`;
   const cards = list.map(accountCard).join('');
-  return list.some(r => r.entry) ? `${banner()}${advisor()}${tiles}${cards}${rhythm()}${weekCard()}${learningCard()}` : `${tiles}${cards}`;
+  return list.some(r => r.entry) ? `${tiles}${advisor()}${cards}${rhythm()}${weekCard()}${learningCard()}` : `${tiles}${cards}`;
 }
 
 // Charts size to their container, so they wait until the page is visible.
@@ -306,12 +297,9 @@ function drawCharts() {
 }
 
 export function render() {
-  const strip = $('.fc-tiles', root)?.scrollLeft || 0;
   root.innerHTML = `
     <div class="page-head"><h1>Forecast</h1><span class="info-tip" data-tip="${tip(INFO)}" aria-label="About forecasts">${ICONS.info}</span></div>
     <div class="stack">${body()}</div>`;
-  const tiles = $('.fc-tiles', root);
-  if (tiles) tiles.scrollLeft = strip;
   drawCharts();
 }
 

@@ -18,7 +18,7 @@ export const CONFIDENCE = { low: 'Low', medium: 'Medium', high: 'High' };
 export const forecastOf = id => Object.fromEntries((state.forecast?.accounts.find(a => a.id === id)?.windows || []).map(w => [w.minutes, w]));
 
 // How a window that is heading past its limit falls short of its reset.
-const shortfall = f => `${fmt.span(f.resetsAt - f.hitAt)} before it resets on ${fmt.resetTime(f.resetsAt)}${f.ease >= 0.05 ? ` · ease off about ${Math.round(f.ease * 100)}%` : ''}`;
+const shortfall = f => `${fmt.span(f.resetsAt - f.hitAt)} before the ${fmt.resetTime(f.resetsAt)} reset${f.ease >= 0.05 ? ` · ease off about ${Math.round(f.ease * 100)}%` : ''}`;
 
 // The one sentence a window gets, and the line under it when there is something to add.
 export function verdict(f) {

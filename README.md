@@ -206,8 +206,8 @@ Connecting registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml`
 Pushing a version tag makes GitHub Actions build the installer and publish the release, which is also what the in-app updater reads:
 
 ```powershell
-git tag v1.2.0
-git push origin v1.2.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 ## License
