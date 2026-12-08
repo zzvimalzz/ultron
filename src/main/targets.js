@@ -49,8 +49,10 @@ function detached(cmd, args, options = {}) {
 }
 
 // `start` gives the CLI its own console window with real stdio; a detached spawn would hand it NUL handles.
+// A batch file needs its own `cmd /s`, or the quotes around a path or an argument get stripped.
 function inTerminal(title, exe, args, env, cwd = os.homedir()) {
-  const line = `"start "${title.replace(/"/g, '')}" /D "${cwd}" "${exe}"${args.map(a => ` ${a}`).join('')}"`;
+  const run = `"${exe}"${args.map(a => ` ${a}`).join('')}`;
+  const line = `"start "${title.replace(/"/g, '')}" /D "${cwd}" ${/\.(cmd|bat)$/i.test(exe) ? `cmd /d /s /k "${run}"` : run}"`;
   return detached('cmd.exe', ['/d', '/s', '/c', line], { env, windowsHide: true, windowsVerbatimArguments: true });
 }
 
@@ -66,19 +68,22 @@ function vscodeExe() {
   return exists(exe) ? exe : null;
 }
 
+// A CLI's opening message. Callers pass only fixed text and paths of their own.
+const promptArg = prompt => (prompt ? [`"${prompt}"`] : []);
+
 const TARGETS = [
   { id: 'claude-desktop', label: 'Claude Desktop', provider: 'claude',
     locate: () => CLAUDE_EXES.find(exists) || null,
     open: (exe, a) => detached(exe, splitArgs(a.args)) },
   { id: 'claude-cli', label: 'Claude Code CLI', provider: 'claude', cli: true,
     locate: () => which('claude'),
-    open: (exe, a, ctx) => inTerminal('Claude Code', exe, [...modelArgs(a), ...(ctx.resume ? ['--resume', ctx.resume] : [])], cliEnv(a), ctx.cwd) },
+    open: (exe, a, ctx) => inTerminal('Claude Code', exe, [...modelArgs(a), ...(ctx.resume ? ['--resume', ctx.resume] : []), ...promptArg(ctx.prompt)], cliEnv(a), ctx.cwd) },
   { id: 'chatgpt-desktop', label: 'ChatGPT Desktop', provider: 'chatgpt',
     locate: chatgptAppId,
     open: appId => detached('explorer.exe', [`shell:AppsFolder\\${appId}`]) },
   { id: 'codex-cli', label: 'Codex CLI', provider: 'chatgpt', cli: true,
     locate: () => which('codex'),
-    open: (exe, a, ctx) => inTerminal('Codex', exe, [...modelArgs(a), ...(ctx.resume ? ['resume', ctx.resume] : [])], cliEnv(a), ctx.cwd) },
+    open: (exe, a, ctx) => inTerminal('Codex', exe, [...modelArgs(a), ...(ctx.resume ? ['resume', ctx.resume] : []), ...promptArg(ctx.prompt)], cliEnv(a), ctx.cwd) },
   // VS Code is single-instance, so an account with its own CLI home gets its own user-data folder and window.
   { id: 'vscode', label: 'VS Code', cli: true,
     locate: vscodeExe,
@@ -105,7 +110,7 @@ function availableTargets(account, accounts) {
     .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), locked: lockedReason(account, accounts, t) }));
 }
 
-// `ctx` is { cwd, resume } for a session: the folder to start in and the session to continue.
+// `ctx` is { cwd, resume, prompt }: the folder to start in, the session to continue and the CLI's opening message.
 async function openAccount(account, targetId, accounts, ctx = {}) {
   const target = targetById(targetId) || targetById(PROVIDERS[account.provider].defaultTarget);
   const located = target.locate();

@@ -9,6 +9,7 @@ import * as ultron from './pages/ultron.js';
 import * as settings from './pages/settings.js';
 import * as editor from './pages/editor.js';
 import * as setup from './pages/setup.js';
+import { mountHandoff } from './pages/handoff.js';
 
 const PAGES = { accounts, usage, forecast, ultron, settings };
 const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'forecast', 4: 'ultron', ',': 'settings' };
@@ -103,6 +104,7 @@ async function boot() {
   document.addEventListener('themechange', applyTheme);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (current === 'usage') usage.render(); });
   editor.mount();
+  mountHandoff();
   editor.setEditorListener(async () => { renderSidebar(); await loadTargets(); PAGES[current].render(); setup.refresh(); });
   setup.mount($('#setup'));
   setup.setSetupListener(async () => { renderSidebar(); await loadTargets(); show(current); });

@@ -48,7 +48,7 @@ const BODIES = {
 const ROBOT = {
   size: [16, 22], ground: 22, fit: 0.72, hatDy: 1,
   head: { top: 4, rows: [
-    '...LLBB.BBBBS...',
+    '...LLBBBBBBBS...',
     '..LLBBBBBBBBBS..',
     '.LLBBBBBBBBBBBS.',
     'LLBBBBBBBBBBBBBS',

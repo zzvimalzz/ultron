@@ -31,11 +31,11 @@ function note(live, canSignIn) {
 }
 
 // The limits strip on an account card: a meter per window, or the pause once one is used up.
-export function limitsStrip(live, { canSignIn, forecast = {} }) {
+export function limitsStrip(live, { canSignIn, forecast = {}, continueId = '' }) {
   if (live.launchOnly || (!live.limits && !live.limitsNote)) return '';
   const { limits } = live;
   const body = !limits ? note(live, canSignIn)
-    : limits.paused ? pausedPanel(limits.paused)
+    : limits.paused ? pausedPanel(limits.paused) + (continueId ? `<button class="link paused-continue" data-continue="${continueId}">Continue on another account ${ICONS.arrow}</button>` : '')
       : `<div class="meters">${limits.windows.map(w => meter(w, limits.checkedAt, forecast[w.minutes])).join('')}</div>`;
   return `<div class="limits">${body}</div>`;
 }

@@ -26,7 +26,8 @@ async function buildContext(accounts) {
 const norm = p => (p || '').toLowerCase().replace(/\//g, '\\');
 
 function attribute(file, rec, ctx, accounts) {
-  if (rec.account) return rec.account;
+  // Kept history can name an account that has since been removed.
+  if (rec.account) return accounts.some(a => a.id === rec.account) ? rec.account : 'other';
   const candidates = accounts.filter(a => a.provider === rec.provider);
   if (rec.provider !== 'claude') return candidates[0] ? candidates[0].id : 'other';
 

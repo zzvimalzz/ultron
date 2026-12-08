@@ -65,6 +65,10 @@ Drag a node, scroll to zoom, drag the background to pan and double-click it to f
 
 The **Forecast** page takes each account's limit windows and projects where they will be at the reset, with the time you would run out and a range around it. It learns your weekly rhythm from your past usage, recalibrates how many tokens a percent costs you every time a window finishes, and checks each forecast against what really happened. Ultron warns you (a toast, or a system notification when it is in the background) before a limit is likely to run out, and again when an account is back. **Run it now or wait** learns from your transcripts which project you run on which account and how big a run of it gets. Pick a project and it checks whether each account can finish a run on what it has left: **Good to go** means even a heavy run fits, **Tight** means a typical one does, and **Wait** says which reset makes room. Among the accounts that can finish it, one with weekly room about to expire is picked first, then your usual one. For something new, pick a job length (30 minutes to 4 hours) and it uses each account's usual pace. Turn the warnings off under **Settings → General**. Chat on claude.ai counts toward limits but isn't stored locally, so the forecast sees it only as faster-than-expected use.
 
+**Continue on another account.** When an account is paused or heading past a limit, pick one of its recent sessions and an account with room. Ultron writes a short handoff note from that conversation and your changed files, then opens it in a terminal in the same folder. No model is called to write the note.
+
+**Use it up.** When weekly room is about to expire, Forecast suggests recent projects that should finish in what is left (nothing shows when none would), with a job for each (add tests, hunt bugs, update docs, tidy up, or your own). **Start** opens it in a terminal, and the brief asks the agent to work on a new branch and not to push.
+
 ### See your usage
 
 Tokens, token mix, top model, active time and sessions, with tokens over time, a heatmap of when you work (week, month or year), and breakdowns by model, account and project. Filter by account and by 24H, 7D, 30D, 90D or All.
@@ -74,7 +78,7 @@ Tokens, token mix, top model, active time and sessions, with tokens over time, a
   <img src="docs/screenshots/usage-heatmap.png" alt="The Usage page: when-you-work heatmap, models and accounts" width="49%">
 </p>
 
-Usage comes from the Claude Code and Codex sessions stored on this PC. Chat conversations in the apps aren't stored locally, so they aren't counted.
+Usage comes from the Claude Code and Codex sessions stored on this PC. Claude Code deletes old transcripts after a while, so Ultron keeps their token counts for good and **All** goes on growing. What was deleted before you installed this version can't be recovered. Chat conversations in the apps aren't stored locally, so they aren't counted.
 
 **Several PCs?** Open **Settings → Devices → Copy agent prompt** and paste it into your coding agent to set up a Cloudflare Worker in your account. You can also use an existing HTTPS server that accepts `PUT` and `DELETE` on `/v1/devices/<id>` with a shared bearer token and returns `{ "devices": [...] }`. On each PC, turn on sharing, enter the server URL and token, and click **Sync now**.
 
@@ -153,6 +157,8 @@ Ultron stores data locally by default. Device sharing is optional and uses the s
 
 - Usage is read from `~/.claude/projects` and `~/.codex/sessions` and from each account's own CLI folder.
 - Plans, models and usage limits come from asking each account's own CLI. No model call is made. A missing CLI falls back to the plan field of its credentials file; nothing else in that file is read.
+- Usage history (tokens, models, times and folders, never conversation text) is kept in `usage-history.json` in the `Ultron` folder under `%APPDATA%`. Copy that file to back it up.
+- Handoff notes and job briefs are written to `~/.ultron/handoff` and removed after a week. Lines that look like secrets are left out.
 - The memory vault is plain Markdown in a folder you choose. Notes that look like secrets are refused.
 - Device sharing uploads usage totals, device and account labels, models, project folder names and sources. Account matching uses keyed hashes. Transcripts, full paths, session titles and email addresses stay local. Windows protects the saved sync token in its own encrypted file.
 - **Connect agents** edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md` and, for Claude, a `SessionStart` hook). **Disconnect** undoes it.
@@ -206,8 +212,8 @@ Connecting registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml`
 Pushing a version tag makes GitHub Actions build the installer and publish the release, which is also what the in-app updater reads:
 
 ```powershell
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.0.2
+git push origin v1.0.2
 ```
 
 ## License

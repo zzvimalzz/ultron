@@ -20,6 +20,7 @@ const { MEMORY_DIR, recentEvents } = require('../hub/files');
 const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 const { createForecast } = require('./forecast');
+const { createHandoff } = require('./handoff');
 
 const LIVE_INTERVAL_MS = 4000;
 const ALERT_CHECK_MS = 60 * 1000;
@@ -93,7 +94,7 @@ function createWindow() {
 
 async function overview() {
   const accounts = usageAccounts();
-  const day = usage.ready() ? await usage.query(accounts, { range: '24h' }) : null;
+  const day = usage.lastDay(accounts);
   const sessions = usage.sessions(accounts);
   const hits = usage.limitHits(accounts);
   return Object.fromEntries(accounts.map(a => {
@@ -188,6 +189,10 @@ function registerIpc() {
     if (!session) throw new Error('That session has ended');
     return openSession(session, accountOf(session.account), store.get().accounts);
   });
+  const handoff = createHandoff({ usage, accounts: usageAccounts });
+  ipcMain.handle('handoff:sessions', (_e, from) => handoff.sessions(from));
+  ipcMain.handle('handoff:continue', (_e, from, session, to) => handoff.continueOn(from, session, to));
+  ipcMain.handle('handoff:job', (_e, account, project, task) => handoff.startJob(account, project, task));
   ipcMain.handle('window:fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
   ipcMain.handle('crew:connect', (_e, connected) => {
     if (connected) memory.ensureVault(vaultDir());

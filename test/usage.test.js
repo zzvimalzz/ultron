@@ -6,6 +6,7 @@ const os = require('os');
 const path = require('path');
 const { emptyRecord, readLines } = require('../src/main/usage/parsers');
 const { createScanner } = require('../src/main/usage/scan');
+const { createHistory } = require('../src/main/usage/history');
 const { aggregate, prettyModel } = require('../src/main/usage/aggregate');
 const { linkCallers } = require('../src/main/usage');
 const { claudeTurn, codexRollout, jsonl, writeFixtureHome, HOUR, DAY } = require('./fixtures');
@@ -141,6 +142,36 @@ test('an account with its own CLI home owns its transcripts', () => {
   const rec = { ...emptyRecord(), provider: 'claude', account: 'claude-b', msgs: [[Date.now(), 'claude-opus-5-5', 1, 0, 0, 1, 'x']] };
   const stats = aggregate({ f: rec }, noContext, [claudeAccount, { id: 'claude-b', provider: 'claude' }], { range: '7d' });
   assert.equal(stats.perAccount['claude-b'].total, 2);
+});
+
+test('usage from a deleted transcript is kept, once, across restarts', async () => {
+  const dir = tmp();
+  const root = path.join(dir, 'projects');
+  const file = path.join(root, 'p', 's.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const t = Date.now() - HOUR;
+  const text = jsonl(claudeTurn({ sessionId: 's', cwd: 'x', t, model: 'claude-opus-5-5', id: 'a' }));
+  fs.writeFileSync(file, text);
+  const open = () => {
+    const history = createHistory(path.join(dir, 'history.json'));
+    const scanner = createScanner(path.join(dir, 'cache.json'), (lost, present) => history.settle(lost, present, () => claudeAccount.id));
+    const total = async () => {
+      await scanner.refresh([{ provider: 'claude', root, account: null }]);
+      return aggregate({ ...history.records(), ...scanner.records() }, noContext, [claudeAccount], { range: 'all' }).totals;
+    };
+    return { history, total };
+  };
+  const before = await open().total();
+  fs.rmSync(file);
+  const after = open();
+  assert.deepEqual(await after.total(), before);
+  assert.equal(after.history.records()[file].account, claudeAccount.id);
+  assert.deepEqual(await open().total(), before);
+
+  fs.writeFileSync(`${file}.zst`, require('zlib').zstdCompressSync(Buffer.from(text)));
+  const restored = open();
+  assert.deepEqual(await restored.total(), before);
+  assert.deepEqual(restored.history.records(), {});
 });
 
 test('model names read naturally', () => {

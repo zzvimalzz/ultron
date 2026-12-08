@@ -13,6 +13,21 @@ export const STATUS = {
 // A forecast past double the limit is a rough guess, so it reads as 200%+.
 export const pct = value => (value >= 200 ? '200%+' : `${Math.round(value)}%`);
 export const CONFIDENCE = { low: 'Low', medium: 'Medium', high: 'High' };
+export const VERDICTS = { go: ['Good to go', 'good'], tight: ['Tight', 'warn'], wait: ['Wait', 'danger'], paused: ['Paused', 'danger'], unknown: ['No estimate', 'muted'] };
+export const share = value => (value < 1 ? '<1%' : `${Math.round(value)}%`);
+export const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0, full: [], tooBig: [], unknown: [] };
+
+// What a job on this project (else an hour of work) would do to the account's limits.
+export const adviceFor = (id, project) => {
+  const { advice } = state.forecast?.accounts.find(a => a.id === id) || {};
+  return (project && advice?.projects[project]) || advice?.lengths[1] || NO_ADVICE;
+};
+
+// Accounts a session can be handed to: their CLI is signed in as themselves.
+export const continueTargets = fromId => state.config.accounts.filter(a => {
+  const live = state.overview[a.id] || {};
+  return a.id !== fromId && !live.launchOnly && live.signedIn && !['signin', 'other', 'missing'].includes(live.limitsNote);
+});
 
 // This account's forecast windows, by their length in minutes.
 export const forecastOf = id => Object.fromEntries((state.forecast?.accounts.find(a => a.id === id)?.windows || []).map(w => [w.minutes, w]));

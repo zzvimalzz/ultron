@@ -45,6 +45,15 @@ function pendingAlerts(accounts, names, seen, now) {
         });
       }
     }
+    // A day's notice that room is about to be lost.
+    const lapsing = account.expiring;
+    if (lapsing && !paused.length && lapsing.resetsAt - now <= DAY) {
+      announce(`${account.id}:expiring:${Math.round(lapsing.resetsAt / CYCLE_SLICE_MS)}`, lapsing.resetsAt + DAY, {
+        account: account.id,
+        title: `${name} has ${Math.round(lapsing.unused)}% of its ${windowName(lapsing.minutes)} limit to spare`,
+        body: `It resets ${when(lapsing.resetsAt, now)}, and what you haven't used doesn't carry over.`,
+      });
+    }
     // Paused earlier and nothing is limited any more: say it's back.
     const pausedKey = `${account.id}:paused`;
     if (paused.length) seen[pausedKey] = now + 30 * DAY;

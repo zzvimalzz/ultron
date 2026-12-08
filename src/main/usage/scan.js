@@ -24,12 +24,16 @@ async function consume(stream, rec, provider, final) {
   return consumed;
 }
 
-function createScanner(cacheFile) {
+// `onGone(lost, present)` hears about transcripts that disappeared, before they leave the cache.
+function createScanner(cacheFile, onGone = () => {}) {
   let cache = { version: CACHE_VERSION, files: {} };
   let savedAt = 0;
+  // A newer parser re-reads what is still on disk; what is already gone survives only in the old cache.
+  let stale = [];
   try {
     const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
     if (saved.version === CACHE_VERSION) cache = saved;
+    else stale = Object.entries(saved.files);
   } catch { /* first run */ }
 
   async function update(file, source, st) {
@@ -66,9 +70,10 @@ function createScanner(cacheFile) {
         } catch { /* unreadable or mid-write; retried next tick */ }
       }
     }
-    for (const file of Object.keys(cache.files)) {
-      if (!seen.has(file)) { delete cache.files[file]; changed = true; }
-    }
+    const lost = Object.entries(cache.files).filter(([file]) => !seen.has(file));
+    await onGone([...stale, ...lost], seen);
+    stale = [];
+    for (const [file] of lost) { delete cache.files[file]; changed = true; }
     if (changed && Date.now() - savedAt > 30000) {
       savedAt = Date.now();
       try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch { /* cache is an optimisation */ }

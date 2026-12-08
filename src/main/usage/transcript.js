@@ -28,7 +28,7 @@ async function readAll(file) {
 }
 
 // The conversation as plain text, capped for a model prompt, with how many turns the user took.
-async function condense(file, provider) {
+async function condense(file, provider, cap = CAP) {
   const read = READERS[provider];
   const parts = [];
   let turns = 0;
@@ -41,7 +41,7 @@ async function condense(file, provider) {
     parts.push(`${kept.role === 'user' ? 'User' : 'Assistant'}: ${kept.text}`);
   }
   const text = parts.join('\n\n');
-  return { turns, text: text.length > CAP ? `${text.slice(0, CAP / 4)}\n\n[…]\n\n${text.slice(-CAP * 3 / 4)}` : text };
+  return { turns, text: text.length > cap ? `${text.slice(0, cap / 4)}\n\n[…]\n\n${text.slice(-cap * 3 / 4)}` : text };
 }
 
 module.exports = { condense };

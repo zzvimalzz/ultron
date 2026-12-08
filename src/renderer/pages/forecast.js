@@ -1,12 +1,13 @@
 import { $, $$, cssVar, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { heatGrid, projectionChart, stackedBars } from '../lib/charts.js';
-import { CONFIDENCE, STATUS, brief, gauge, pct, rate, verdict } from '../lib/forecast.js';
+import { CONFIDENCE, NO_ADVICE, STATUS, VERDICTS, brief, continueTargets, gauge, pct, rate, share, verdict } from '../lib/forecast.js';
 import { LIMIT_NOTES, windowName } from '../lib/limits.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
 import { ICONS, button, onSegment, onSelect, segmented, select, skeleton, tip, tipRows } from '../lib/ui.js';
 import { launch } from './accounts.js';
+import { mountUseItUp, useItUp } from './useitup.js';
 import { api, state, accountById } from '../lib/state.js';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -54,8 +55,10 @@ function tile({ account, entry, note }) {
   if (!entry) return `<div class="fc-tile" style="${style}">${head}<p class="fc-off">${esc(LIMIT_NOTES[note])}</p></div>`;
   const bars = entry.windows.map(w => `<div class="fc-mini tone-${STATUS[w.status].tone}"><span>${windowName(w.minutes)}</span><b>${esc(brief(w))}</b>`
     + `<div class="fc-track"><i class="ahead" style="width:${Math.min(100, w.projected ?? 0)}%"></i><i style="width:${Math.min(100, w.percent)}%"></i></div></div>`).join('');
-  return `<button class="fc-tile tone-${STATUS[worst.status].tone}" data-jump="${esc(account.id)}" style="${style}">${head}
-    <span class="fc-headline"><b>${title}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${bars}</button>`;
+  const strained = ['limited', 'over', 'early'].includes(worst.status) && continueTargets(account.id).length;
+  return `<div class="fc-tile tone-${STATUS[worst.status].tone}" role="button" tabindex="0" data-jump="${esc(account.id)}" style="${style}">${head}
+    <span class="fc-headline"><b>${title}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${bars}
+    ${strained ? `<button class="link fc-continue" data-continue="${esc(account.id)}">Continue on another account ${ICONS.arrow}</button>` : ''}</div>`;
 }
 
 const placeholderTile = () => `<div class="fc-tile">${skeleton('55%', '18px')}${skeleton('100%', '30px')}${skeleton('100%', '30px')}</div>`;
@@ -131,8 +134,8 @@ function rhythm() {
   const top = Math.max(trend.projected, trend.typical * 1.25, ...trend.weeks.map(w => w.total), 1);
   const bars = trend.weeks.map((wk, i) => {
     const current = i === trend.weeks.length - 1;
-    const share = trend.typical ? Math.round(wk.total / trend.typical * 100) : null;
-    return `<div class="fc-week${current ? ' now' : ''}" data-tip="${tipRows(`Week of ${fmt.dmy(wk.start)}`, [['Activity', share === null ? '—' : `${share}% of a usual week`]])}">`
+    const ofUsual = trend.typical ? Math.round(wk.total / trend.typical * 100) : null;
+    return `<div class="fc-week${current ? ' now' : ''}" data-tip="${tipRows(`Week of ${fmt.dmy(wk.start)}`, [['Activity', ofUsual === null ? '—' : `${ofUsual}% of a usual week`]])}">`
       + `<div class="fc-bar">${current ? `<i class="ahead" style="height:${Math.max(0, trend.projected - wk.total) / top * 100}%"></i>` : ''}<i style="height:${wk.total / top * 100}%"></i></div>`
       + `<span>${fmt.dm(wk.start)}</span></div>`;
   }).join('');
@@ -170,11 +173,8 @@ function learningCard() {
 
 const JOB_NOTE = 'Jobs are sized from past runs of the project, or your usual tokens per hour. Good to go means even a heavy run should finish; '
   + 'Tight means a typical one fits but a heavy one could stop halfway. Accounts with room about to expire are picked first.';
-const VERDICTS = { go: ['Good to go', 'good'], tight: ['Tight', 'warn'], wait: ['Wait', 'danger'], paused: ['Paused', 'danger'], unknown: ['No estimate', 'muted'] };
 const jobLabel = hours => (hours < 1 ? `${hours * 60} min` : `${hours} h`);
-const share = value => (value < 1 ? '<1%' : `${Math.round(value)}%`);
 const spare = a => 100 - Math.max(...Object.values(a.after));
-const NO_ADVICE = { status: 'unknown', cost: {}, after: {}, until: 0, full: [], tooBig: [], unknown: [] };
 const limitNames = minutes => minutes.map(m => windowName(Number(m)).toLowerCase()).join(' and ');
 const lapses = ({ unused, minutes, resetsAt }) => `${share(unused)} of its ${limitNames([minutes])} limit expires ${fmt.resetTime(resetsAt)}`;
 
@@ -255,7 +255,7 @@ function body() {
   }
   const tiles = `<div class="fc-tiles">${list.map(tile).join('')}</div>`;
   const cards = list.map(accountCard).join('');
-  return list.some(r => r.entry) ? `${tiles}${advisor()}${cards}${rhythm()}${weekCard()}${learningCard()}` : `${tiles}${cards}`;
+  return list.some(r => r.entry) ? `${tiles}${useItUp()}${advisor()}${cards}${rhythm()}${weekCard()}${learningCard()}` : `${tiles}${cards}`;
 }
 
 // Charts size to their container, so they wait until the page is visible.
@@ -315,7 +315,14 @@ export async function load() {
 export function mount(el) {
   root = el;
   new ResizeObserver(() => drawCharts()).observe(root);
-  on(root, 'click', '[data-jump]', tileEl => document.getElementById(`fc-${tileEl.dataset.jump}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  const jump = tileEl => document.getElementById(`fc-${tileEl.dataset.jump}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  on(root, 'click', '[data-jump]', (tileEl, e) => { if (!e.target.closest('[data-continue]')) jump(tileEl); });
+  on(root, 'keydown', '[data-jump]', (tileEl, e) => {
+    if (e.target !== tileEl || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    jump(tileEl);
+  });
+  mountUseItUp(root, render);
   on(root, 'click', '[data-open]', openEl => launch(openEl.dataset.open));
   onSegment(root, 'job', hours => {
     jobHours = Number(hours);

@@ -215,7 +215,7 @@ test('work is cut into stretches per account and project, and sized from how pas
     'twin.jsonl': { account: 'a', cwd: '/work/Orchard', msgs: run(NOW, 6, 'r1') },
     'other.jsonl': { account: 'b', cwd: '/work/Labyrinth', msgs: run(NOW, 6, 'l1') },
   };
-  const found = workStretches(records, {}, [], 0);
+  const found = workStretches(records, {}, [{ id: 'a' }, { id: 'b' }], 0);
   assert.deepStrictEqual(found.a.Orchard.map(s => s.tokens), [1800, 1800, 3000], 'replies seen in two files count once and a quick question is no stretch');
   assert.strictEqual(found.b.Labyrinth.length, 1);
   const projects = projectProfiles(found);
@@ -223,4 +223,15 @@ test('work is cut into stretches per account and project, and sized from how pas
   assert.strictEqual(projects[0].runs, 3);
   assert.deepStrictEqual(projects[0].job, { hours: 5 / 60, typical: 1800, heavy: 3000 });
   assert.strictEqual(projects[0].accounts.a.runs, 3);
+});
+
+test('a day before room is lost, one alert says how much is left', () => {
+  const account = (expiring, status = 'ok') => ({ id: 'a', expiring, windows: [{ minutes: WEEKLY, status, percent: 40, resetsAt: NOW + 20 * HOUR }] });
+  const expiring = { unused: 60, minutes: WEEKLY, resetsAt: NOW + 20 * HOUR };
+  const seen = {};
+  const [alert] = pendingAlerts([account(expiring)], { a: 'Alpha' }, seen, NOW);
+  assert.match(alert.title, /Alpha has 60% of its weekly limit to spare/);
+  assert.strictEqual(pendingAlerts([account(expiring)], { a: 'Alpha' }, seen, NOW + HOUR).length, 0);
+  assert.strictEqual(pendingAlerts([account({ ...expiring, resetsAt: NOW + 40 * HOUR })], {}, {}, NOW).length, 0, 'not yet');
+  assert.ok(pendingAlerts([account(expiring, 'limited')], {}, {}, NOW).every(a => !a.title.includes('spare')), 'a paused account cannot use it');
 });

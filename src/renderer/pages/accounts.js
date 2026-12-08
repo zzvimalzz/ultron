@@ -3,7 +3,7 @@ import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { ICONS, badge, button, flip, phase, tip, toast } from '../lib/ui.js';
 import { api, state, accountById, loadTargets, signIn, toastError } from '../lib/state.js';
-import { forecastOf } from '../lib/forecast.js';
+import { continueTargets, forecastOf } from '../lib/forecast.js';
 import { limitsStrip } from '../lib/limits.js';
 import { planBadge, planChoices } from '../lib/plan.js';
 import { openEditor } from './editor.js';
@@ -67,7 +67,7 @@ function card(account, index) {
             ${menuFor === account.id ? openWithMenu(account) : ''}
           </div>`}
         </div>
-        ${limitsStrip(live, { canSignIn: !needsSignIn, forecast: forecastOf(account.id) })}
+        ${limitsStrip(live, { canSignIn: !needsSignIn, forecast: forecastOf(account.id), continueId: continueTargets(account.id).length ? account.id : '' })}
         <div class="acct-meta">
           ${meta('Last opened', live.lastOpened === undefined ? '—' : live.running ? 'Now' : fmt.ago(live.lastOpened))}
           ${meta('Tokens · 24h', counted ? fmt.tokens(live.tokens) : '—')}
@@ -172,7 +172,7 @@ export function mount(el) {
     render();
   });
   on(root, 'click', '[data-account]', (el, e) => {
-    if (!e.target.closest('.menu, [data-menu], [data-edit], [data-sign-in], [data-plan-ask]')) launch(el.dataset.account);
+    if (!e.target.closest('.menu, [data-menu], [data-edit], [data-sign-in], [data-plan-ask], [data-continue]')) launch(el.dataset.account);
   });
   on(root, 'keydown', '[data-account]', (el, e) => {
     if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;

@@ -2,6 +2,7 @@
 const path = require('path');
 const { CLIS } = require('../../hub/cli');
 const { createScanner } = require('./scan');
+const { createHistory } = require('./history');
 const { buildContext, attribute } = require('./attribution');
 const { aggregate } = require('./aggregate');
 const { snapshotUsage } = require('./buckets');
@@ -38,12 +39,20 @@ function transcriptSources(accounts) {
 }
 
 function createUsage(cacheFile) {
-  const scanner = createScanner(cacheFile);
+  const history = createHistory(path.join(path.dirname(cacheFile), 'usage-history.json'));
   let ctx = null;
   let busy = null;
+  let current = [];
+  const scanner = createScanner(cacheFile, async (lost, present) => {
+    if (lost.length && !ctx) ctx = await buildContext(current);
+    history.settle(lost, present, (file, rec) => attribute(file, rec, ctx, current));
+  });
+  // Everything ever counted: what is still on disk and what has since been deleted.
+  const everything = () => ({ ...history.records(), ...scanner.records() });
 
   async function refresh(accounts) {
     if (busy) return busy;
+    current = accounts;
     busy = (async () => {
       const changed = await scanner.refresh(transcriptSources(accounts));
       if (changed || !ctx) ctx = await buildContext(accounts);
@@ -54,17 +63,20 @@ function createUsage(cacheFile) {
 
   async function query(accounts, options, now) {
     if (!ctx) await refresh(accounts);
-    return aggregate(scanner.records(), ctx, accounts, options, now);
+    return aggregate(everything(), ctx, accounts, options, now);
   }
+
+  // The last day only needs what is on disk, and the live ticker asks for it every few seconds.
+  const lastDay = accounts => (ctx ? aggregate(scanner.records(), ctx, accounts, { range: '24h' }) : null);
 
   async function snapshot(accounts, keyOf, now) {
     if (!ctx) await refresh(accounts);
-    return snapshotUsage(scanner.records(), ctx, accounts, keyOf, now);
+    return snapshotUsage(everything(), ctx, accounts, keyOf, now);
   }
 
   // Null until the first scan has finished, so nobody mistakes "not read yet" for "no usage".
-  const hourly = (accounts, since) => (ctx ? hourlyLoad(scanner.records(), ctx, accounts, since) : null);
-  const stretches = (accounts, since) => (ctx ? workStretches(scanner.records(), ctx, accounts, since) : null);
+  const hourly = (accounts, since) => (ctx ? hourlyLoad(everything(), ctx, accounts, since) : null);
+  const stretches = (accounts, since) => (ctx ? workStretches(everything(), ctx, accounts, since) : null);
 
   // Sessions (and Claude subagents) active within `within` ms, each with its owning account.
   function sessions(accounts, within = ACTIVE_MS) {
@@ -99,7 +111,7 @@ function createUsage(cacheFile) {
     return Object.fromEntries(Object.entries(hits).filter(([id, hit]) => replied[id] <= hit.t + RECOVERED_MS));
   }
 
-  return { refresh, query, snapshot, hourly, stretches, sessions, limitHits, ready: () => Boolean(ctx) };
+  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, limitHits, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers };

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('ultron', {
   runSetup: invoke('setup:run'),
   checkForUpdates: invoke('update:check'),
   installUpdate: invoke('update:install'),
+  handoff: Object.fromEntries(['sessions', 'continue', 'job'].map(name => [name, invoke(`handoff:${name}`)])),
   sync: Object.fromEntries(['status', 'save', 'now', 'forget', 'showForgotten'].map(name => [name, invoke(`sync:${name}`)])),
   memory: Object.fromEntries(['setDir', 'search', 'pending', 'confirm', 'reject', 'keep', 'drop', 'recent'].map(name => [name, invoke(`memory:${name}`)])),
   obsidian: Object.fromEntries(['vaults', 'setDir', 'notes', 'read', 'open'].map(name => [name, invoke(`obsidian:${name}`)])),

@@ -7,7 +7,8 @@ const {
   buildTimeline, createRhythm, emptyTotals, largestFirst, overlap, sourceList, prettyModel, projectName, sourceName, rangeStart, startOfBucket, startOfDay, HOUR, DAY,
 } = require('./aggregate');
 
-const KEEP_DAYS = 400;
+// Three years of daily rows stays well inside a sync server's request limit.
+const KEEP_DAYS = 1100;
 // A week stays hourly so the 24H range and the week heatmap work across devices; older usage is daily.
 const HOURLY_MS = 8 * DAY;
 
