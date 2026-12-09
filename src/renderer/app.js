@@ -99,6 +99,14 @@ async function boot() {
   applyTheme();
   $('#brandMark').innerHTML = brandSVG(26);
   for (const [name, page] of Object.entries(PAGES)) page.mount($(`#page-${name}`));
+  const showUpdate = update => {
+    state.update = update;
+    $('#updatePill').hidden = update.state !== 'ready';
+    settings.refreshUpdate();
+  };
+  $('#updatePill').addEventListener('click', api.installUpdate);
+  api.onUpdate(showUpdate);
+  showUpdate(state.info.update);
   $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.dataset.page)));
   document.addEventListener('keydown', onKey);
   document.addEventListener('themechange', applyTheme);
@@ -116,10 +124,6 @@ async function boot() {
   api.onLive(refreshLive);
   api.onToast(text => toast(text));
   api.onNavigate(show);
-  const showUpdate = () => { $('#updatePill').hidden = false; };
-  $('#updatePill').addEventListener('click', api.installUpdate);
-  api.onUpdateReady(showUpdate);
-  if (state.info.updateReady) showUpdate();
   document.addEventListener('opensetup', setup.open);
   document.addEventListener('accountsreordered', renderSidebar);
   if (!state.config.setupDone) setup.open();

@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld('ultron', {
   memory: Object.fromEntries(['setDir', 'search', 'pending', 'confirm', 'reject', 'keep', 'drop', 'recent'].map(name => [name, invoke(`memory:${name}`)])),
   obsidian: Object.fromEntries(['vaults', 'setDir', 'notes', 'read', 'open'].map(name => [name, invoke(`obsidian:${name}`)])),
   onToast: fn => ipcRenderer.on('toast', (_e, text) => fn(text)),
-  onUpdateReady: fn => ipcRenderer.on('update-ready', () => fn()),
+  onUpdate: fn => ipcRenderer.on('update', (_e, status) => fn(status)),
   onLive: fn => ipcRenderer.on('live', () => fn()),
   onNavigate: fn => ipcRenderer.on('navigate', (_e, page) => fn(page)),
 });

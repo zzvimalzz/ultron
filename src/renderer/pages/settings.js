@@ -21,14 +21,24 @@ let syncBusy = false;
 
 const UPDATE_TEXT = {
   dev: 'Updates only run in the installed app',
-  ready: 'Update ready · Restart from the sidebar',
-  available: 'Downloading the update…',
   current: "You're up to date",
   private: "Couldn't read the releases: the GitHub repository is private",
   error: "Couldn't check for updates",
 };
 
 const row = (title, control) => `<div class="set-row"><div class="t">${title}</div>${control}</div>`;
+
+function updateButton() {
+  const { state: stage, percent } = state.update;
+  if (stage === 'downloading') return button(`Downloading update…${percent ? ` ${percent}%` : ''}`, { kind: 'progress', busy: true, attrs: `style="--done:${percent}%"` });
+  if (stage === 'ready') return button('Restart to update', { kind: 'primary', attrs: 'data-install-update' });
+  return button(stage === 'failed' ? 'Download failed · Try again' : 'Check for updates', { attrs: 'data-check-update' });
+}
+
+export function refreshUpdate() {
+  const slot = $('[data-update]', root);
+  if (slot) slot.innerHTML = updateButton();
+}
 
 const folderRow = (label, kind, value, placeholder, reset) => row(label,
   `<div class="input-row"><input class="input" style="width:260px" readonly value="${esc(value || '')}" placeholder="${placeholder}" aria-label="${label}">`
@@ -122,7 +132,7 @@ export function render() {
       ${group('Devices', syncRows())}
       ${group('Data', [row('Ultron data', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-data' }))])}
       ${group('About', [`<div class="about"><span class="brand-mark lg">${brandSVG(30)}</span><span>Ultron ${esc(info.version)}</span></div>`,
-        row('Updates', button('Check for updates', { attrs: 'data-check-update' }))])}
+        row('Updates', `<span data-update>${updateButton()}</span>`)])}
     </div>`;
 }
 
@@ -145,7 +155,12 @@ export function mount(el) {
   onToggle(root, 'alerts', async value => { await saveConfig({ limitAlerts: value }); render(); });
   on(root, 'click', '[data-open-data]', () => api.openPath(info.userData));
   on(root, 'click', '[data-run-setup]', () => setup.open());
-  on(root, 'click', '[data-check-update]', btn => withSpinner(btn, async () => toast(UPDATE_TEXT[await api.checkForUpdates()])));
+  // A download or a finished update shows on the button itself, so only the other outcomes need a toast.
+  on(root, 'click', '[data-check-update]', btn => withSpinner(btn, async () => {
+    const text = UPDATE_TEXT[await api.checkForUpdates()];
+    if (text) toast(text);
+  }));
+  on(root, 'click', '[data-install-update]', () => api.installUpdate());
   const setFolder = async (kind, dir) => {
     try {
       if (kind === 'obsidian') {

@@ -235,7 +235,7 @@ function registerIpc() {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), sections: memory.MEMORY_SECTIONS, updateReady: updater.ready() }));
+  ipcMain.handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), sections: memory.MEMORY_SECTIONS, update: updater.status() }));
   ipcMain.handle('app:openPath', (_e, p) => shell.openPath(p));
   ipcMain.handle('setup:apps', appRows);
   ipcMain.handle('setup:run', (_e, id) => runInstall(id));
@@ -280,7 +280,7 @@ app.whenReady().then(async () => {
   });
   curator.start();
   sync.start();
-  updater = createUpdater({ onReady: () => win?.webContents.send('update-ready') });
+  updater = createUpdater({ onChange: status => { if (win && !win.isDestroyed()) win.webContents.send('update', status); } });
   registerIpc();
   createWindow();
   win.once('ready-to-show', () => { detection.start(); updater.start(); });

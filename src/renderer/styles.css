@@ -180,6 +180,7 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .btn.sm { height: 26px; padding: 0 var(--sp-2); font-size: var(--fs-caption); }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: .45; pointer-events: none; }
 .btn.busy:disabled { opacity: .8; }
+.btn.progress { min-width: 220px; font-variant-numeric: tabular-nums; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 30%, transparent) var(--done), var(--surface) var(--done)); }
 .btn.busy::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .btn svg, .icon-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

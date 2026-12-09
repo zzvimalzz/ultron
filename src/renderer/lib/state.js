@@ -8,6 +8,7 @@ export const state = {
   targets: {},
   models: {},
   info: { sections: [] },
+  update: { state: '', percent: 0 },
   usageData: null,
   forecast: null,
   sync: null,
