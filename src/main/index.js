@@ -21,6 +21,7 @@ const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 const { createForecast } = require('./forecast');
 const { createHandoff } = require('./handoff');
+const { FOLDER_MS, isFolder, startFolders } = require('./folders');
 
 const LIVE_INTERVAL_MS = 4000;
 const ALERT_CHECK_MS = 60 * 1000;
@@ -176,10 +177,12 @@ function registerIpc() {
     const account = accountOf(id);
     return { cli: signedIn(account), desktop: profileReady(account.dataDir) };
   });
-  ipcMain.handle('accounts:open', async (_e, id, targetId) => {
+  ipcMain.handle('accounts:folders', (_e, id) => startFolders(usage.sessions(usageAccounts(), FOLDER_MS), accountOf(id).folder));
+  ipcMain.handle('accounts:open', async (_e, id, targetId, folder) => {
     const account = accountOf(id);
-    const used = await openAccount(account, targetId || account.openWith, store.get().accounts);
-    store.updateAccount(id, { openWith: used, lastOpened: Date.now() });
+    if (folder && !isFolder(folder)) throw new Error("That folder isn't there any more");
+    const used = await openAccount(account, targetId || account.openWith, store.get().accounts, { cwd: folder });
+    store.updateAccount(id, { openWith: used, lastOpened: Date.now(), ...(folder && { folder }) });
     if (store.get().closeOnLaunch) setTimeout(() => win.minimize(), 400);
     return used;
   });

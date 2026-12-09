@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('ultron', {
   installs: invoke('accounts:installs'),
   signIn: invoke('accounts:signIn'),
   accountStatus: invoke('accounts:status'),
+  folders: invoke('accounts:folders'),
   open: invoke('accounts:open'),
   usage: invoke('usage:query'),
   liveMap: invoke('live:map'),

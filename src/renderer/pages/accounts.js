@@ -7,6 +7,7 @@ import { continueTargets, forecastOf } from '../lib/forecast.js';
 import { limitsStrip } from '../lib/limits.js';
 import { planBadge, planChoices } from '../lib/plan.js';
 import { openEditor } from './editor.js';
+import { openStartIn } from './startin.js';
 
 let root;
 let menuFor = null;
@@ -103,12 +104,20 @@ async function moveAccount(id, targetId, side) {
   document.dispatchEvent(new Event('accountsreordered'));
 }
 
-export async function launch(id, targetId) {
+// A terminal asks which folder to start in first; everything else opens straight away.
+export function launch(id, targetId) {
   const account = accountById(id);
+  const target = targetsOf(account).find(t => t.id === (targetId || account.openWith));
+  if (target?.terminal && !target.locked) openStartIn(account, folder => openAccount(account, target.id, folder));
+  else openAccount(account, targetId);
+}
+
+async function openAccount(account, targetId, folder) {
+  const { id } = account;
   const cardEl = $(`[data-account="${id}"]`, root);
   if (cardEl) { cardEl.classList.remove('launching'); void cardEl.offsetWidth; cardEl.classList.add('launching'); }
   try {
-    const used = await api.open(id, targetId);
+    const used = await api.open(id, targetId, folder);
     state.config = await api.getConfig();
     const label = targetsOf(account).find(t => t.id === used)?.label || '';
     toast(`Opening ${account.name}${label ? ` in ${label}` : ''}…`, { icon: mascotSVG(account, 22) });

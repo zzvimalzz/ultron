@@ -38,7 +38,7 @@ Issues and pull requests are welcome, but I may not get to them.
 
 ### Launch every account from one place
 
-One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, how much of its usage limits is spent, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, VS Code or browser. Ultron remembers the choice per account.
+One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, how much of its usage limits is spent, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, VS Code or browser. Ultron remembers the choice per account. A terminal first asks which folder to start in: the one you picked last, folders your sessions ran in recently, your home folder, or **Browse…**.
 
 <p align="center">
   <img src="docs/screenshots/accounts.png" alt="The Accounts page in the dark theme" width="49%">

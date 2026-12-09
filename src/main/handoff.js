@@ -8,18 +8,14 @@ const { HUB_DIR } = require('../hub/files');
 const { scanSecrets } = require('../hub/memory');
 const { condense } = require('./usage/transcript');
 const { projectName, DAY } = require('./usage/aggregate');
+const { FOLDER_MS, onDisk, latestFirst } = require('./folders');
 const { PROVIDERS, openAccount } = require('./targets');
 
 const HANDOFF_DIR = path.join(HUB_DIR, 'handoff');
 const RECENT_MS = 7 * DAY;
-// How far back a project's folder is looked for.
-const FOLDER_MS = 90 * DAY;
 const SESSIONS_SHOWN = 4;
 const CONVERSATION_CHARS = 8000;
 const CHANGED_SHOWN = 40;
-
-const onDisk = s => !s.parent && s.cwd && fs.existsSync(s.cwd);
-const latestFirst = list => list.sort((a, b) => b.lastActivity - a.lastActivity);
 
 const redact = text => text.replace(/-----BEGIN [\s\S]*?(-----END [^\n]*-----|$)/g, '[key left out]')
   .split('\n').map(line => (scanSecrets(line) ? '[a line that looked like a secret was left out]' : line)).join('\n');

@@ -107,7 +107,7 @@ function availableTargets(account, accounts) {
   return TARGETS.filter(t => !t.provider || t.provider === account.provider)
     .filter(t => !(t.cli && isLaunchOnly(account.provider)))
     .filter(t => t.locate())
-    .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), locked: lockedReason(account, accounts, t) }));
+    .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), terminal: t.id === PROVIDERS[account.provider].cliTarget, locked: lockedReason(account, accounts, t) }));
 }
 
 // `ctx` is { cwd, resume, prompt }: the folder to start in, the session to continue and the CLI's opening message.

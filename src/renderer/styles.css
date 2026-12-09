@@ -870,14 +870,15 @@ button.lc-chip:hover { background: var(--border-strong); color: var(--text); }
 .paused-continue { margin-top: var(--sp-2); }
 .fc-continue svg, .paused-continue svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-.handoff .modal-body { display: flex; flex-direction: column; gap: var(--sp-2); }
+.handoff .modal-body, .startin .modal-body { display: flex; flex-direction: column; gap: var(--sp-2); }
 .handoff .cap:not(:first-child) { margin-top: var(--sp-3); }
 .choice { display: flex; align-items: center; gap: var(--sp-3); width: 100%; padding: var(--sp-2) var(--sp-3); text-align: left; font: inherit; color: inherit; border-radius: var(--r-md); border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; transition: border-color var(--dur-1) var(--ease-out), background var(--dur-1) var(--ease-out); }
 .choice:hover:not(:disabled) { border-color: var(--border-strong); }
 .choice[aria-pressed="true"] { border-color: var(--accent); background: var(--tint); }
 .choice:disabled { opacity: .5; cursor: not-allowed; }
 .choice > span:not(.mini) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.choice b { font-weight: 600; font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice b, .choice small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice b { font-weight: 600; font-size: var(--fs-small); }
 .choice small { color: var(--text-3); font-size: var(--fs-caption); }
 .handoff-warn { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-md); background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); font-size: var(--fs-small); }
 
