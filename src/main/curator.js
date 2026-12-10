@@ -7,6 +7,7 @@ const path = require('path');
 const { CLIS, spawnCli, which, cliEnv, killTree } = require('../hub/cli');
 const memory = require('../hub/memory');
 const { HUB_DIR, appendEvent, readJson, writeJson } = require('../hub/files');
+const { log, timed } = require('../hub/log');
 const { condense } = require('./usage/transcript');
 
 const STATE_FILE = path.join(HUB_DIR, 'curator.json');
@@ -66,7 +67,7 @@ function apply(vault, operations, source) {
       else memory.forget(vault, o.file);
       applied.push(o);
     } catch (err) {
-      console.error(`Curator skipped ${o.op}: ${err.message}`);
+      log('curator.skip', { op: o.op, ok: false }, err);
     }
   }
   return applied;
@@ -122,6 +123,7 @@ function createCurator({ store, usage, accounts, eligible, vault, onChange }) {
     const applied = apply(vault(), operations, `Ultron curator (${model || 'default model'})`);
     if (applied.length) appendEvent({ type: 'memory', action: 'curated', title, from: { agent: account.id, provider: account.provider } });
     onChange();
+    return { operations: operations.length, applied: applied.length };
   }
 
   async function curateSession(account, model, session, saved) {
@@ -129,7 +131,7 @@ function createCurator({ store, usage, accounts, eligible, vault, onChange }) {
     saved.done[session.id] = session.lastActivity;
     if (turns < MIN_TURNS) return;
     saved.runs++;
-    await run(account, model, sessionPrompt(vault(), session, text), memory.projectFor(vault(), session.cwd)?.slug || path.basename(session.cwd || 'sessions'));
+    return run(account, model, sessionPrompt(vault(), session, text), memory.projectFor(vault(), session.cwd)?.slug || path.basename(session.cwd || 'sessions'));
   }
 
   async function tick() {
@@ -144,17 +146,18 @@ function createCurator({ store, usage, accounts, eligible, vault, onChange }) {
     const weekly = now - saved.lastWeekly > WEEK_MS || memory.pending(vault()).inbox.length >= INBOX_LIMIT;
     if (!due && !weekly) return;
     busy = true;
+    const entry = { account: account.id, provider: account.provider, kind: due ? 'session' : 'weekly' };
     try {
-      if (due) {
-        await curateSession(account, settings.curator.model, due, saved);
-      } else {
+      await timed('curator.run', entry, async () => {
+        if (due) {
+          Object.assign(entry, await curateSession(account, settings.curator.model, due, saved));
+          return;
+        }
         saved.runs++;
         saved.lastWeekly = now;
-        await run(account, settings.curator.model, weeklyPrompt(vault()), 'vault');
-      }
-    } catch (err) {
-      console.error('Curator failed:', err.message);
-    } finally {
+        Object.assign(entry, await run(account, settings.curator.model, weeklyPrompt(vault()), 'vault'));
+      });
+    } catch { /* The log has the failure; the next tick tries again. */ } finally {
       busy = false;
       writeJson(STATE_FILE, saved);
     }

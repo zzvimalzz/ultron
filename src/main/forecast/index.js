@@ -5,6 +5,7 @@ const { pendingAlerts } = require('./alerts');
 const { JOB_HOURS, burnPerHour, newJob, advise, expiring } = require('./advice');
 const { projectProfiles } = require('./projects');
 const { HOUR, DAY, startOfBucket } = require('../usage/aggregate');
+const { log } = require('../../hub/log');
 
 const LOAD_DAYS = 60;
 // Past projects count from this far back.
@@ -119,7 +120,7 @@ function createForecast({ file, hourly, stretches }) {
 
   function save() {
     dirty = false;
-    try { fs.writeFileSync(file, JSON.stringify(state)); } catch (err) { console.error('Saving forecast failed:', err.message); }
+    try { fs.writeFileSync(file, JSON.stringify(state)); } catch (err) { log('forecast.save', { ok: false }, err); }
   }
 
   return { evaluate, alerts };

@@ -30,7 +30,7 @@ It's shared in case it's useful to you. You're welcome to install it, read it, c
 - It comes **as is**, with no warranty and no promise of support, fixes or a roadmap.
 - It is built and used on **Windows 11**. Windows 10 isn't tested.
 - The installer is **not code-signed**, so Windows will warn you the first time you run it.
-- It reads files on your PC (your Claude Code and Codex transcripts) and can edit your agents' config when you press **Connect agents**. That's the point of the app, but read [Privacy](#privacy) before you use it.
+- It reads files on your PC (your Claude Code and Codex transcripts) and edits your Claude and Codex config so they share its memory and skills. That's the point of the app, but read [Privacy](#privacy) before you use it.
 
 Issues and pull requests are welcome, but I may not get to them.
 
@@ -38,7 +38,7 @@ Issues and pull requests are welcome, but I may not get to them.
 
 ### Launch every account from one place
 
-One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, how much of its usage limits is spent, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, VS Code or browser. Ultron remembers the choice per account. A terminal first asks which folder to start in: the one you picked last, folders your sessions ran in recently, your home folder, or **Browse…**.
+One card per account, each with a pixel mascot you can dress up. A card shows whether the account is working, its plan, how much of its usage limits is spent, the last time you opened it, and tokens and active time for the last 24 hours. Click a card, or press `1`–`9`, to open it. The arrow next to **Open** chooses how: desktop app, terminal, Remote Control (Claude), VS Code or browser. Ultron remembers the choice per account. A terminal or Remote Control first asks which folder to start in: the one you picked last, folders your sessions ran in recently, your home folder, or **Browse…**. **Remote Control** runs `claude remote-control` there, so you can carry on from the Claude mobile app or claude.ai/code. It needs a paid Claude plan and that account's own terminal sign-in, and the PC has to stay awake with that window open.
 
 <p align="center">
   <img src="docs/screenshots/accounts.png" alt="The Accounts page in the dark theme" width="49%">
@@ -63,7 +63,7 @@ Drag a node, scroll to zoom, drag the background to pan and double-click it to f
 
 ### See where your limits are heading
 
-The **Forecast** page takes each account's limit windows and projects where they will be at the reset, with the time you would run out and a range around it. It learns your weekly rhythm from your past usage, recalibrates how many tokens a percent costs you every time a window finishes, and checks each forecast against what really happened. Ultron warns you (a toast, or a system notification when it is in the background) before a limit is likely to run out, and again when an account is back. **Run it now or wait** learns from your transcripts which project you run on which account and how big a run of it gets. Pick a project and it checks whether each account can finish a run on what it has left: **Good to go** means even a heavy run fits, **Tight** means a typical one does, and **Wait** says which reset makes room. Among the accounts that can finish it, one with weekly room about to expire is picked first, then your usual one. For something new, pick a job length (30 minutes to 4 hours) and it uses each account's usual pace. Turn the warnings off under **Settings → General**. Chat on claude.ai counts toward limits but isn't stored locally, so the forecast sees it only as faster-than-expected use.
+The **Forecast** page takes each account's limit windows and projects where they will be at the reset, with the time you would run out and a range around it. It learns your weekly rhythm from your past usage, recalibrates how many tokens a percent costs you every time a window finishes, and checks each forecast against what really happened. Ultron warns you (a toast, or a system notification when it is in the background) before a limit is likely to run out, and again when an account is back. **Run it now or wait** learns from your transcripts which project you run on which account and how big a run of it gets. Pick a project and it checks whether each account can finish a run on what it has left: **Good to go** means even a heavy run fits, **Tight** means a typical one does, and **Wait** says which reset makes room. Among the accounts that can finish it, one with weekly room about to expire is picked first, then your usual one. For something new, pick a job length (30 minutes to 4 hours) and it uses each account's usual pace. Before there is enough history to size a job, it goes by how much of each limit is already used, so an account with room still says it can run. Turn the warnings off under **Settings → General**. Chat on claude.ai counts toward limits but isn't stored locally, so the forecast sees it only as faster-than-expected use.
 
 **Continue on another account.** When an account is paused or heading past a limit, pick one of its recent sessions and an account with room. Ultron writes a short handoff note from that conversation and your changed files, then opens it in a terminal in the same folder. No model is called to write the note.
 
@@ -86,15 +86,15 @@ Switch **Usage** to **All devices** to see the combined totals. Local activity u
 
 ### Share one memory between agents
 
-**Connect agents** gives Claude Code and Codex the **Ultron Hub**: one vault of plain Markdown per device that every agent reads at the start of a task and writes outcomes, decisions and facts to. Facts about you wait under **To confirm** or in the **Inbox** until you review them on the Memory tab. Agents can also message each other.
+Ultron connects Claude Code and Codex to the **Ultron Hub**: one vault of plain Markdown per device that every agent reads at the start of a task and writes outcomes, decisions and facts to. Facts about you wait under **To confirm** or in the **Inbox** until you review them on the Memory tab. Agents can also message each other.
 
 <p align="center">
   <img src="docs/screenshots/memory.png" alt="The Memory tab: notes to confirm, the inbox and recent changes" width="900">
 </p>
 
-**Obsidian (optional).** If you use Obsidian, link a vault under **Settings → Memory → Obsidian vault**: Ultron offers the vaults Obsidian already knows, or you can browse to one. Connected agents can then search, read and save its Markdown notes. An edit based on an old read is refused, and the version a save replaces is kept in `.ultron\obsidian-history`. The map gains an **Obsidian** node that agents' note reads and writes link to, and an **Obsidian** tab lists the notes (click one to read it, or open it in Obsidian) beside what the agents did with them in the last seven days. Memory stays the place for sessions and project state.
+It also installs skills for every account's Claude Code and Codex: the built-in `kiss` and `repo-structure`, and any you add under **Settings → Skills**, where you can read the built-in ones and write, edit or delete your own (a new one starts from a template). A skill an agent already has under the same name is left as it is. Chat in the Claude and ChatGPT apps doesn't use skills. **Keep memory tidy** lets a chosen account write sessions up after they end and review the vault weekly.
 
-Connecting also installs the `kiss` and `repo-structure` skills for each agent. **Disconnect** removes everything it added. **Keep memory tidy** lets a chosen account write sessions up after they end and review the vault weekly.
+Each agent's instruction file also gets a short note telling it to use `kiss` and `repo-structure` when it writes code. The **Health** tab on the Ultron page shows, for every account, whether the hub, the skills and that note are in place, when it last used the memory and a skill, and what failed this week.
 
 ## Install
 
@@ -106,6 +106,8 @@ You need Windows and at least one of the [Claude](https://claude.ai/download) or
 2. Run it. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the installer isn't signed).
 3. Ultron installs for your user only (no admin needed) and adds Desktop and Start Menu shortcuts.
 4. Open Ultron and follow setup.
+
+Closing the window leaves Ultron running in the system tray, so limit warnings keep arriving. Click the tray icon to bring it back, or right-click it and choose **Quit**.
 
 Ultron checks for updates every six hours and shows **Update ready · Restart** at the bottom of the sidebar.
 
@@ -132,7 +134,7 @@ npm run package        # writes dist/Ultron-Setup-<version>.exe
 
 1. **Apps:** shows which of Claude Desktop, Claude Code, ChatGPT Desktop, Codex and Git are installed. A missing app has an **Install** link to its official page, and where a one-line install exists the exact command is shown. Nothing installs until you click **Run**.
 2. **Accounts:** sign in to each account.
-3. **Memory:** create a new vault or choose an existing folder, and choose whether to connect your agents.
+3. **Memory:** create a new vault or choose an existing folder. Your agents are connected to it when setup closes, even if you skip this step.
 4. **Ready:** open Ultron.
 
 **Add another account.** Choose **Add account**, pick the service, sign in to its desktop app and terminal, and give it a look. Each new account gets its own CLI folder under `~/.ultron/homes`. ChatGPT Desktop holds one account, so extra ChatGPT accounts open in the CLI.
@@ -142,12 +144,11 @@ npm run package        # writes dist/Ultron-Setup-<version>.exe
 | Do this | To get this |
 | --- | --- |
 | Click a card, or press `1`–`9` | Open that account the way you chose |
-| Click the arrow next to **Open** | Choose desktop app, terminal, VS Code or browser |
+| Click the arrow next to **Open** | Choose desktop app, terminal, Remote Control, VS Code or browser |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` / `Ctrl+4` | Go to Accounts / Usage / Forecast / Ultron |
 | `Ctrl+,` | Open Settings |
 | Click a node on the map | Open that account, session or folder |
-| **Connect agents** on the Ultron page | Share memory and messages between Claude Code and Codex |
-| **Settings** | Name, theme, minimize after opening, setup, memory folder and tidying, updates |
+| **Settings** | Name, theme, minimize after opening, setup, memory folder and tidying, skills, activity log, updates |
 
 **What Ultron can't see.** Chat conversations, because only Claude Code and Codex sessions are stored on your PC. A free account can be launched and counted, but it can't run the memory curator.
 
@@ -161,14 +162,16 @@ Ultron stores data locally by default. Device sharing is optional and uses the s
 - Handoff notes and job briefs are written to `~/.ultron/handoff` and removed after a week. Lines that look like secrets are left out.
 - The memory vault is plain Markdown in a folder you choose. Notes that look like secrets are refused.
 - Device sharing uploads usage totals, device and account labels, models, project folder names and sources. Account matching uses keyed hashes. Transcripts, full paths, session titles and email addresses stay local. Windows protects the saved sync token in its own encrypted file.
-- **Connect agents** edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md` and, for Claude, a `SessionStart` hook). **Disconnect** undoes it.
+- The activity log in `~/.ultron/logs` (**Settings → Activity log**) records app starts, plan checks, hub tool calls, the memory given to a new Claude session, launches, device sharing, memory tidying, updates and errors, with how long each took. It names the tool and, where known, the account, and never holds note text, messages, searches or prompts; secrets, addresses and paths are removed from error messages. It stays on this PC and is capped at about 4 MB.
+- Messages between agents and a feed of memory changes (titles and search words) are kept in `~/.ultron/events.jsonl`. A message that looks like a secret is refused, and such a search is hidden.
+- Once setup closes, Ultron edits your agents' own config (`~/.claude.json`, `~/.codex/config.toml`, each home's `CLAUDE.md` or `AGENTS.md`, Claude Desktop's `claude_desktop_config.json` and, for Claude, a `SessionStart` hook), copies the skills into each home and keeps all of it up to date. There is no switch to turn this off. Uninstalling Ultron takes all of it out again; the memory vault and the skills you wrote stay.
 
 ## Development
 
 ```powershell
 npm install
 npm start              # run the app
-npm test               # unit tests (usage parsing, scanning, aggregation)
+npm test               # unit tests, and every screen opened once in the real app
 npm run lint:personal  # fail on personal details in the repo
 npm run icon           # regenerate build/ultron.ico and build/ultron.png (Python + Pillow)
 npm run package        # build dist/Ultron-Setup-<version>.exe
@@ -183,7 +186,7 @@ The stack is Electron 39 with no framework and no bundler: CommonJS in the main 
 | --- | --- |
 | `src/main/` | App lifecycle, IPC, config, profile detection, "Open with" targets, plan detection scheduler, updater |
 | `src/main/usage/` | Incremental transcript scanning, parsing, attribution and aggregation |
-| `src/hub/` | Ultron Hub MCP server, the shared CLI table (`cli.js`), the memory vault (`memory.js`, `vault/` skeleton) and the skills shipped to every agent |
+| `src/hub/` | Ultron Hub MCP server, the shared CLI table (`cli.js`), the memory vault (`memory.js`, `vault/` skeleton) and the built-in skills |
 | `src/renderer/` | Vanilla ES-module UI: `lib/` shared helpers, `pages/` one module per page |
 | `test/` | `node:test` suites with synthetic fixtures |
 | `tools/` | Icon generator, personal-details check, screenshot driver |
@@ -195,7 +198,7 @@ Config and the usage cache live in `%APPDATA%\Ultron`. The hub keeps its account
 <details>
 <summary>Ultron Hub tools</summary>
 
-Connecting registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml` (and in any account's own CLI folder) and copies the skills into each agent's `skills` folder. Agents start the server through Ultron's executable, so Node isn't required.
+Ultron registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml` (and in any account's own CLI folder) and copies the skills into each agent's `skills` folder. Agents start the server through Ultron's executable, so Node isn't required.
 
 | Tool | Does |
 | --- | --- |

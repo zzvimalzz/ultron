@@ -2,33 +2,38 @@
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog, Notification, Tray, Menu } = require('electron');
 const { createStore, blankAccount } = require('./config');
-const { resolveDataDir, isRunning, profileReady, lastActivityAt, obsidianVaults } = require('./profiles');
+const { resolveDataDir, isRunning, profileReady, lastActivityAt } = require('./profiles');
 const { installs, availableTargets, openAccount, openSession, signIn, isLaunchOnly } = require('./targets');
 const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
 const { signedIn } = require('../hub/cli');
 const { createUsage } = require('./usage');
-const { SERVER, connectAgents } = require('./agents');
+const { SERVER, agentHomes, connectAgents, disconnectAgents, saveSkill, removeSkill } = require('./agents');
+const skills = require('./skills');
 const crew = require('./crew');
 const { createDetection } = require('./detect');
 const { limitsView, limitsNote } = require('./limits');
 const memory = require('../hub/memory');
-const obsidian = require('../hub/obsidian');
-const { MEMORY_DIR, recentEvents } = require('../hub/files');
+const { LOG_DIR, log, timed } = require('../hub/log');
+const { MEMORY_DIR, readJson, recentEvents } = require('../hub/files');
 const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 const { createForecast } = require('./forecast');
 const { createHandoff } = require('./handoff');
+const { health } = require('./health');
 const { FOLDER_MS, isFolder, startFolders } = require('./folders');
 
 const LIVE_INTERVAL_MS = 4000;
 const ALERT_CHECK_MS = 60 * 1000;
-const NOTES_SHOWN = 200;
+const ICON = path.join(__dirname, '..', '..', 'build', 'ultron.ico');
 const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) >= 22000;
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
+// Reads repeat on every refresh, so they are only logged when they fail; these are logged every time.
+const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job',
+  'memory:setDir', 'memory:confirm', 'memory:reject', 'memory:keep', 'memory:drop', 'skills:save', 'skills:remove', 'sync:save', 'sync:forget', 'setup:run', 'update:install']);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
 
 // A client that drops the hub entry's env (ChatGPT's remote exec-server does) starts the server as the app.
@@ -40,10 +45,22 @@ if (hubArg > 0) {
   return;
 }
 
+// The uninstaller starts Ultron with this to take its entries out of the agents' config.
+if (process.argv.includes('--remove-agent-setup')) {
+  disconnectAgents(readJson(path.join(app.getPath('userData'), 'config.json'), {}).accounts || []);
+  app.exit(0);
+  return;
+}
+
+process.on('uncaughtExceptionMonitor', err => log('app.crash', { ok: false }, err));
+process.on('unhandledRejection', err => log('app.rejection', { ok: false }, err));
+
 app.setAppUserModelId('app.ultron.launcher');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 let win;
+let tray;
+let quitting = false;
 let store;
 let usage;
 let detection;
@@ -54,7 +71,6 @@ let forecast;
 const notifications = new Set();
 
 const vaultDir = () => store.get().memory.dir || MEMORY_DIR;
-const obsidianRoot = () => obsidian.vaultRoot(store.get().memory.obsidianDir);
 const usageAccounts = () => store.get().accounts.map(a => ({ ...a, realDataDir: resolveDataDir(a.dataDir) }));
 
 function themeColors() {
@@ -79,7 +95,7 @@ function createWindow() {
     backgroundColor: windowBg(c),
     ...(MICA ? { backgroundMaterial: 'mica' } : {}),
     show: false,
-    icon: path.join(__dirname, '..', '..', 'build', 'ultron.ico'),
+    icon: ICON,
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: windowBg(c), symbolColor: c.fg, height: 44 },
     webPreferences: {
@@ -90,7 +106,29 @@ function createWindow() {
   win.removeMenu();
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => win.show());
+  // Closing only hides: limit warnings and the agents' hub data keep coming until Quit in the tray menu.
+  win.on('close', e => {
+    if (quitting) return;
+    e.preventDefault();
+    win.hide();
+  });
+  win.webContents.on('console-message', ({ level, message }) => { if (level === 'error') log('window.error', { ok: false }, message); });
+  win.webContents.on('render-process-gone', (_e, { reason }) => log('window.crash', { ok: false, reason }));
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function createTray() {
+  tray = new Tray(ICON);
+  tray.setToolTip('Ultron');
+  tray.setContextMenu(Menu.buildFromTemplate([{ label: 'Open Ultron', click: showWindow }, { label: 'Quit', click: () => app.quit() }]));
+  tray.on('click', showWindow);
 }
 
 async function overview() {
@@ -123,10 +161,21 @@ function announce(alerts) {
     if (win?.isFocused()) { win.webContents.send('toast', `${title}. ${body}`); continue; }
     const note = new Notification({ title, body });
     notifications.add(note);
-    note.on('click', () => { win.show(); win.focus(); win.webContents.send('navigate', 'forecast'); });
+    note.on('click', () => { showWindow(); win.webContents.send('navigate', 'forecast'); });
     note.on('close', () => notifications.delete(note));
     note.show();
   }
+}
+
+// Gives every agent the hub, the memory and the skills, and keeps the hub's path right after Ultron moves or updates.
+// Not before setup closes: the user may still choose a memory folder.
+function reconnectAgents() {
+  const { accounts, setupDone } = store.get();
+  if (!setupDone) return;
+  timed('agents.connect', { accounts: accounts.length }, () => {
+    memory.ensureVault(vaultDir());
+    connectAgents(accounts, vaultDir());
+  }).catch(() => {});
 }
 
 // Short polling: lockfile checks are cheap and transcript reads are incremental, so a fixed tick
@@ -134,51 +183,68 @@ function announce(alerts) {
 function startLiveUpdates() {
   let lastStatus = '';
   let lastAlertCheck = 0;
-  const tick = async () => {
+  let lastHomes;
+  let failure = '';
+  const update = async () => {
     const accounts = usageAccounts();
     detection.watchSignIn(accounts);
+    // A CLI installed or first signed in later only has a folder from then on. The first tick connects at start.
+    const homes = agentHomes(accounts).map(h => h.home).join();
+    if (homes !== lastHomes) reconnectAgents();
+    lastHomes = homes;
     const changed = await usage.refresh(accounts);
     const view = await overview();
-    if (store.get().crew.connected) crew.publish(store.get(), view, usage.sessions(accounts));
+    crew.publish(store.get(), view, usage.sessions(accounts));
     if (store.get().limitAlerts !== false && usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
       lastAlertCheck = Date.now();
-      try { announce(forecast.alerts(accounts, view)); } catch (err) { console.error('Forecast alerts failed:', err.message); }
+      try { announce(forecast.alerts(accounts, view)); } catch (err) { log('forecast.alerts', { ok: false }, err); }
     }
     const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
     lastStatus = status;
-    setTimeout(tick, LIVE_INTERVAL_MS);
   };
+  // One failed update must not end the loop; a repeating failure is logged once.
+  const tick = () => update()
+    .then(() => { failure = ''; }, err => {
+      if (err.message !== failure) log('live.update', { ok: false }, err);
+      failure = err.message;
+    })
+    .finally(() => setTimeout(tick, LIVE_INTERVAL_MS));
   tick();
 }
 
 function registerIpc() {
-  ipcMain.handle('config:get', () => store.get());
-  ipcMain.handle('config:update', (_e, patch) => {
+  const handle = (channel, fn) => ipcMain.handle(channel, (...args) => {
+    if (LOGGED_ACTIONS.has(channel)) return timed(channel, {}, () => fn(...args));
+    return Promise.resolve().then(() => fn(...args)).catch(err => { log(channel, { ok: false }, err); throw err; });
+  });
+  handle('config:get', () => store.get());
+  handle('config:update', (_e, patch) => {
     const config = store.update(patch);
     applyTheme();
+    if (patch.accounts || patch.setupDone) reconnectAgents();
     return config;
   });
-  ipcMain.handle('accounts:overview', overview);
-  ipcMain.handle('forecast:get', async () => forecast.evaluate(usageAccounts(), await overview()));
+  handle('accounts:overview', overview);
+  handle('forecast:get', async () => forecast.evaluate(usageAccounts(), await overview()));
   const accountOf = id => store.get().accounts.find(a => a.id === id);
-  ipcMain.handle('accounts:targets', (_e, id) => availableTargets(accountOf(id), store.get().accounts));
-  ipcMain.handle('accounts:blank', (_e, provider, ownProfile) => blankAccount(provider, store.get().accounts, ownProfile));
-  ipcMain.handle('accounts:update', (_e, id, patch) => store.updateAccount(id, patch));
-  ipcMain.handle('accounts:reorder', (_e, ids) => store.reorder(ids));
-  ipcMain.handle('accounts:detect', async id => { await detection.refreshOne(id); return overview(); });
-  ipcMain.handle('accounts:models', (_e, id) => detection.models(id));
-  ipcMain.handle('accounts:installs', installs);
-  ipcMain.handle('accounts:signIn', (_e, id, part) => {
-    if (part === 'cli' && store.separateHome(id) && store.get().crew.connected) connectAgents(store.get().accounts, true, vaultDir());
+  handle('accounts:targets', (_e, id) => availableTargets(accountOf(id), store.get().accounts));
+  handle('accounts:blank', (_e, provider, ownProfile) => blankAccount(provider, store.get().accounts, ownProfile));
+  handle('accounts:update', (_e, id, patch) => store.updateAccount(id, patch));
+  handle('accounts:reorder', (_e, ids) => store.reorder(ids));
+  handle('accounts:detect', async (_e, id) => { await detection.refreshOne(id); return overview(); });
+  handle('accounts:models', (_e, id) => detection.models(id));
+  handle('accounts:installs', installs);
+  handle('accounts:signIn', (_e, id, part) => {
+    if (part === 'cli' && store.separateHome(id) && store.get().setupDone) connectAgents(store.get().accounts, vaultDir());
     return signIn(accountOf(id), part, store.get().accounts);
   });
-  ipcMain.handle('accounts:status', (_e, id) => {
+  handle('accounts:status', (_e, id) => {
     const account = accountOf(id);
     return { cli: signedIn(account), desktop: profileReady(account.dataDir) };
   });
-  ipcMain.handle('accounts:folders', (_e, id) => startFolders(usage.sessions(usageAccounts(), FOLDER_MS), accountOf(id).folder));
-  ipcMain.handle('accounts:open', async (_e, id, targetId, folder) => {
+  handle('accounts:folders', (_e, id) => startFolders(usage.sessions(usageAccounts(), FOLDER_MS), accountOf(id).folder));
+  handle('accounts:open', async (_e, id, targetId, folder) => {
     const account = accountOf(id);
     if (folder && !isFolder(folder)) throw new Error("That folder isn't there any more");
     const used = await openAccount(account, targetId || account.openWith, store.get().accounts, { cwd: folder });
@@ -186,70 +252,58 @@ function registerIpc() {
     if (store.get().closeOnLaunch) setTimeout(() => win.minimize(), 400);
     return used;
   });
-  ipcMain.handle('live:map', () => crew.liveMap(store.get(), usage.sessions(usageAccounts())));
-  ipcMain.handle('sessions:open', (_e, id) => {
+  handle('live:map', () => crew.liveMap(store.get(), usage.sessions(usageAccounts())));
+  handle('health:get', () => health(store.get().accounts, usage.skillUse(usageAccounts())));
+  handle('sessions:open', (_e, id) => {
     const session = usage.sessions(usageAccounts()).find(s => s.id === id);
     if (!session) throw new Error('That session has ended');
     return openSession(session, accountOf(session.account), store.get().accounts);
   });
   const handoff = createHandoff({ usage, accounts: usageAccounts });
-  ipcMain.handle('handoff:sessions', (_e, from) => handoff.sessions(from));
-  ipcMain.handle('handoff:continue', (_e, from, session, to) => handoff.continueOn(from, session, to));
-  ipcMain.handle('handoff:job', (_e, account, project, task) => handoff.startJob(account, project, task));
-  ipcMain.handle('window:fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
-  ipcMain.handle('crew:connect', (_e, connected) => {
-    if (connected) memory.ensureVault(vaultDir());
-    connectAgents(store.get().accounts, connected, vaultDir());
-    const config = store.update({ crew: { ...store.get().crew, connected } });
-    if (!connected) crew.publish(config, {}, []);
-    return config;
-  });
-  ipcMain.handle('memory:setDir', (_e, dir) => {
+  handle('handoff:sessions', (_e, from) => handoff.sessions(from));
+  handle('handoff:continue', (_e, from, session, to) => handoff.continueOn(from, session, to));
+  handle('handoff:job', (_e, account, project, task) => handoff.startJob(account, project, task));
+  handle('window:fullscreen', (_e, on) => win.setFullScreen(Boolean(on)));
+  handle('memory:setDir', (_e, dir) => {
     const config = store.update({ memory: { ...store.get().memory, dir } });
     const created = memory.ensureVault(vaultDir());
-    if (config.crew.connected) connectAgents(config.accounts, true, vaultDir());
+    if (config.setupDone) connectAgents(config.accounts, vaultDir());
     return created;
   });
-  ipcMain.handle('memory:search', (_e, query) => memory.recall(vaultDir(), query, ''));
-  ipcMain.handle('memory:pending', () => ({ ...memory.pending(vaultDir()), reviewed: memory.lastReviewed(vaultDir()) }));
-  ipcMain.handle('memory:confirm', (_e, item) => memory.confirm(vaultDir(), item));
-  ipcMain.handle('memory:reject', (_e, item) => memory.reject(vaultDir(), item));
-  ipcMain.handle('memory:keep', (_e, item, section) => memory.keep(vaultDir(), item, section));
-  ipcMain.handle('memory:drop', (_e, item) => memory.drop(vaultDir(), item));
-  ipcMain.handle('memory:recent', () => recentEvents(Date.now() - 7 * 24 * 3600 * 1000).filter(e => e.type === 'memory').slice(-40).reverse());
-  ipcMain.handle('obsidian:vaults', obsidianVaults);
-  ipcMain.handle('obsidian:setDir', (_e, dir) => {
-    const obsidianDir = dir ? obsidian.vaultRoot(dir) : '';
-    return store.update({ memory: { ...store.get().memory, obsidianDir } });
-  });
-  ipcMain.handle('obsidian:notes', (_e, query) => obsidian.search(obsidianRoot(), query, NOTES_SHOWN));
-  ipcMain.handle('obsidian:read', (_e, file) => obsidian.read(obsidianRoot(), file));
-  ipcMain.handle('obsidian:open', (_e, file) => shell.openExternal(obsidian.uri(obsidianRoot(), file)));
-  ipcMain.handle('usage:query', (_e, options) => (options?.scope === 'all' ? sync.merged(options) : usage.query(usageAccounts(), options)));
-  ipcMain.handle('sync:status', () => sync.view());
-  ipcMain.handle('sync:save', (_e, patch) => sync.save(patch));
-  ipcMain.handle('sync:now', async () => { await sync.syncNow(); return sync.view(); });
-  ipcMain.handle('sync:forget', (_e, id) => sync.forget(id));
-  ipcMain.handle('sync:showForgotten', () => sync.showForgotten());
-  ipcMain.handle('dialog:pickFolder', async () => {
+  handle('memory:search', (_e, query) => memory.recall(vaultDir(), query, ''));
+  handle('memory:pending', () => ({ ...memory.pending(vaultDir()), reviewed: memory.lastReviewed(vaultDir()) }));
+  handle('memory:confirm', (_e, item) => memory.confirm(vaultDir(), item));
+  handle('memory:reject', (_e, item) => memory.reject(vaultDir(), item));
+  handle('memory:keep', (_e, item, section) => memory.keep(vaultDir(), item, section));
+  handle('memory:drop', (_e, item) => memory.drop(vaultDir(), item));
+  handle('memory:recent', () => recentEvents(Date.now() - 7 * 24 * 3600 * 1000).filter(e => e.type === 'memory').slice(-40).reverse());
+  handle('skills:list', () => skills.list());
+  handle('skills:save', (_e, skill, isNew) => saveSkill(store.get().accounts, skill, isNew));
+  handle('skills:remove', (_e, name) => removeSkill(store.get().accounts, name));
+  handle('usage:query', (_e, options) => (options?.scope === 'all' ? sync.merged(options) : usage.query(usageAccounts(), options)));
+  handle('sync:status', () => sync.view());
+  handle('sync:save', (_e, patch) => sync.save(patch));
+  handle('sync:now', async () => { await sync.syncNow(); return sync.view(); });
+  handle('sync:forget', (_e, id) => sync.forget(id));
+  handle('sync:showForgotten', () => sync.showForgotten());
+  handle('dialog:pickFolder', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), sections: memory.MEMORY_SECTIONS, update: updater.status() }));
-  ipcMain.handle('app:openPath', (_e, p) => shell.openPath(p));
-  ipcMain.handle('setup:apps', appRows);
-  ipcMain.handle('setup:run', (_e, id) => runInstall(id));
-  ipcMain.handle('update:check', () => updater.check());
-  ipcMain.handle('update:install', () => updater.install());
+  handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), logDir: LOG_DIR, sections: memory.MEMORY_SECTIONS, update: updater.status() }));
+  handle('app:openPath', (_e, p) => shell.openPath(p));
+  handle('setup:apps', appRows);
+  handle('setup:run', (_e, id) => runInstall(id));
+  handle('update:check', () => updater.check());
+  handle('update:install', () => updater.install());
 }
 
-app.on('second-instance', () => {
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.focus();
-});
+app.on('second-instance', showWindow);
+// Also emitted when an update restarts Ultron, so the window is allowed to close then.
+app.on('before-quit', () => { quitting = true; });
 
 app.whenReady().then(async () => {
+  log('app.start', { version: app.getVersion(), packaged: app.isPackaged });
   store = createStore(path.join(app.getPath('userData'), 'config.json'));
   await store.load();
   usage = createUsage(path.join(app.getPath('userData'), 'usage-cache.json'));
@@ -268,10 +322,6 @@ app.whenReady().then(async () => {
   detection = createDetection({ store, version: app.getVersion(), onReset: account => win?.webContents.send('toast', `${account.name}: model reset to default`), onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
   nativeTheme.themeSource = store.get().theme || 'system';
   nativeTheme.on('updated', applyTheme);
-  // Re-registering keeps the hub's path right after Ultron moves or updates.
-  if (store.get().crew.connected) {
-    try { connectAgents(store.get().accounts, true, vaultDir()); } catch (err) { console.error('Connecting agents failed:', err.message); }
-  }
   // Not before setup: the user may be about to choose their own folder, and then the default one is never used.
   if (store.get().setupDone) memory.ensureVault(vaultDir());
   curator = createCurator({
@@ -283,8 +333,7 @@ app.whenReady().then(async () => {
   updater = createUpdater({ onChange: status => { if (win && !win.isDestroyed()) win.webContents.send('update', status); } });
   registerIpc();
   createWindow();
+  createTray();
   win.once('ready-to-show', () => { detection.start(); updater.start(); });
   startLiveUpdates();
 });
-
-app.on('window-all-closed', () => app.quit());

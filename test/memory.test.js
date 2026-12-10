@@ -223,7 +223,7 @@ test('the curator reads a fenced JSON block and ignores anything malformed', () 
   assert.deepStrictEqual(parseOperations(JSON.stringify([{ op: 'delete', file: 'x' }, { op: 'update', file: 'x' }, null, good[2]])), [good[2]]);
 });
 
-test('the memory block is inserted, replaced and removed without touching the user\'s text', () => {
+test('the memory block is inserted and replaced without touching the user\'s text', () => {
   const home = dir('claude-home');
   const vault = path.join(TEMP, 'vault-one');
   const file = path.join(home, 'CLAUDE.md');
@@ -240,14 +240,9 @@ test('the memory block is inserted, replaced and removed without touching the us
   assert.ok(replaced.includes('vault-two') && !replaced.includes('vault-one'));
   assert.ok(replaced.startsWith('# My rules\n\nBe brief.\n'));
 
-  setMemoryBlock(home, 'claude', null);
-  assert.strictEqual(fs.readFileSync(file, 'utf8'), '# My rules\n\nBe brief.\n');
-
   const created = dir('codex-home');
   setMemoryBlock(created, 'chatgpt', vault);
   assert.ok(fs.existsSync(path.join(created, 'AGENTS.md')));
-  setMemoryBlock(created, 'chatgpt', null);
-  assert.ok(!fs.existsSync(path.join(created, 'AGENTS.md')));
 
   const own = dir('own-home');
   fs.writeFileSync(path.join(own, 'CLAUDE.md'), `Vault lives at ${vault}\n`);
@@ -262,27 +257,18 @@ test('the memory block is inserted, replaced and removed without touching the us
   assert.strictEqual(fs.readFileSync(path.join(moved, 'CLAUDE.md'), 'utf8'), text);
 });
 
-test('the SessionStart hook is merged beside other hooks and removed alone', () => {
+test('the SessionStart hook is merged beside other hooks, once', () => {
   const home = dir('hook-home');
   const file = path.join(home, 'settings.json');
   const mine = { hooks: [{ type: 'command', command: 'echo mine' }] };
   fs.writeFileSync(file, JSON.stringify({ theme: 'dark', hooks: { SessionStart: [mine], Stop: [{ hooks: [{ type: 'command', command: 'echo stop' }] }] } }));
 
-  setContextHook(home, true);
-  setContextHook(home, true);
-  let settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+  setContextHook(home);
+  setContextHook(home);
+  const settings = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.strictEqual(settings.theme, 'dark');
   assert.strictEqual(settings.hooks.SessionStart.length, 2);
   assert.deepStrictEqual(settings.hooks.SessionStart[0], mine);
   assert.match(settings.hooks.SessionStart[1].hooks[0].command, /ultron-node\.cmd" ".*context-hook\.js"$/);
   assert.strictEqual(settings.hooks.Stop.length, 1);
-
-  setContextHook(home, false);
-  settings = JSON.parse(fs.readFileSync(file, 'utf8'));
-  assert.deepStrictEqual(settings.hooks.SessionStart, [mine]);
-
-  const fresh = dir('fresh-home');
-  setContextHook(fresh, true);
-  setContextHook(fresh, false);
-  assert.ok(!fs.existsSync(path.join(fresh, 'settings.json')));
 });

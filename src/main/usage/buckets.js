@@ -105,7 +105,7 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
       if (accounts[key]) continue;
       // Two different accounts with one name get told apart by the device they live on.
       const taken = Object.values(accounts).some(a => a.name === info.name);
-      accounts[key] = { id: key, ...info, name: taken ? `${info.name} · ${device.name}` : info.name };
+      accounts[key] = { ...info, name: taken ? `${info.name} · ${device.name}` : info.name };
     }
     for (const row of device.rows.filter(isRow)) {
       const [t, key, model] = row;
@@ -159,7 +159,7 @@ function fromRows(devices, { account = 'all', range = '30d' } = {}, now = Date.n
     sources: sourceList(sources),
     perAccount,
     lastActivity,
-    accounts: Object.values(accounts),
+    accounts: Object.entries(accounts).map(([id, info]) => ({ ...info, id })),
     devices: largestFirst(perDevice),
     approximate,
   };

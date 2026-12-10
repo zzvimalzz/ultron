@@ -5,53 +5,40 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const memory = require('./memory');
-const obsidian = require('./obsidian');
 const { object, text } = require('./schema');
-const { HUB_DIR, MEMORY_DIR, CREW_FILE, SESSIONS_FILE, readJson, writeJson, appendEvent, recentEvents } = require('./files');
+const { log, timed } = require('./log');
+const { whoAmI } = require('./who');
+const { HUB_DIR, MEMORY_DIR, CREW_FILE, readJson, writeJson, appendEvent, recentEvents } = require('./files');
 
 const PROVIDER = process.argv[2] || 'claude';
+const ACCOUNT = process.argv[3];
 const PROVIDER_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT' };
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const INBOX_DIR = path.join(HUB_DIR, 'inbox');
-const norm = p => path.resolve(p).toLowerCase();
 const memoryDir = () => readJson(CREW_FILE, {}).memoryDir || MEMORY_DIR;
-const obsidianDir = () => readJson(CREW_FILE, {}).obsidianDir;
-const obsidianRoot = () => obsidian.vaultRoot(obsidianDir());
 
-// The server can't see which account started it, so Ultron publishes active sessions by folder.
-function whoAmI() {
-  const crew = readJson(CREW_FILE, { agents: [] });
-  const cwd = norm(process.cwd());
-  const session = readJson(SESSIONS_FILE, [])
-    .filter(s => s.provider === PROVIDER && s.cwd && norm(s.cwd) === cwd)
-    .sort((a, b) => b.last - a.last)[0];
-  const mine = crew.agents.filter(a => a.provider === PROVIDER);
-  const id = session ? session.agent : mine.length === 1 ? mine[0].id : null;
-  return { crew, me: crew.agents.find(a => a.id === id) || null, mine };
-}
+const self = () => whoAmI(PROVIDER, { account: ACCOUNT });
 
 const nameOf = (crew, from) => crew.agents.find(a => a.id === from.agent)?.name || PROVIDER_NAMES[from.provider] || 'An agent';
 
 function sender() {
-  const { me } = whoAmI();
+  const { me } = self();
   return { agent: me ? me.id : null, provider: PROVIDER, cwd: process.cwd() };
 }
 
 function crewTool() {
-  const { crew, me } = whoAmI();
+  const { crew, me } = self();
   const lines = crew.agents.map(a => `- ${a.name}${me && a.id === me.id ? ' (you)' : ''}: ${a.tier} · ${a.model || 'default'}${a.effort ? `/${a.effort}` : ''} · ${a.status}`);
   return lines.join('\n') || 'No agents yet. Open Ultron and add an account.';
 }
 
-// Every memory and Obsidian tool leaves one event with a title only, never note text, so Ultron can show what the agents are doing.
-function logUse(type, action, title) {
-  appendEvent({ type, action, title, from: sender() });
+// Every memory tool leaves one event with a title only, never note text, so Ultron can show what the agents are doing.
+function memoryEvent(action, title) {
+  appendEvent({ type: 'memory', action, title, from: sender() });
 }
-const memoryEvent = (action, title) => logUse('memory', action, title);
-const obsidianEvent = (action, title) => logUse('obsidian', action, title);
 
 const source = () => {
-  const { me } = whoAmI();
+  const { me } = self();
   return `${me ? me.name : PROVIDER_NAMES[PROVIDER]} (${PROVIDER})`;
 };
 
@@ -61,11 +48,11 @@ function contextTool() {
   const vault = memoryDir();
   const project = memory.projectFor(vault, process.cwd());
   memoryEvent('context', project ? project.slug : 'memory');
-  return [memory.context(vault, process.cwd()), obsidian.guidance(obsidianDir())].filter(Boolean).join('\n\n');
+  return memory.context(vault, process.cwd());
 }
 
 function recallTool({ query = '' }) {
-  memoryEvent('recalled', query || 'recent notes');
+  memoryEvent('recalled', memory.scanSecrets(query) ? 'a hidden search' : query || 'recent notes');
   const hits = memory.recall(memoryDir(), query, process.cwd());
   if (!hits.length) return query ? `No notes match "${query}".` : 'The vault is empty.';
   return hits.map(h => (h.text ? `## ${h.title} (${h.file})\n${h.text}` : `- ${h.title} (${h.file})`)).join(query ? '\n\n' : '\n');
@@ -94,17 +81,18 @@ function forgetTool({ file }) {
 }
 
 function sendMessage({ to, text }) {
-  const { crew } = whoAmI();
+  const { crew } = self();
   const key = to.trim().toLowerCase();
   const target = ['everyone', 'all'].includes(key) ? 'all'
     : crew.agents.find(a => a.name.toLowerCase() === key || a.id === to)?.id;
   if (!target) throw new Error(`No agent called "${to}". Agents: ${crew.agents.map(a => a.name).join(', ')}, or "everyone".`);
+  memory.refuseSecrets(text);
   appendEvent({ type: 'message', from: sender(), to: target, text });
   return `Sent to ${target === 'all' ? 'everyone' : crew.agents.find(a => a.id === target).name}.`;
 }
 
 function checkInbox() {
-  const { crew, me, mine } = whoAmI();
+  const { crew, me, mine } = self();
   const ids = me ? [me.id] : mine.map(a => a.id);
   const inbox = path.join(INBOX_DIR, `${me ? me.id : PROVIDER}.json`);
   const { lastRead = 0 } = readJson(inbox, {});
@@ -133,27 +121,6 @@ const TOOLS = [
     description: 'Replace a stale note; the old version is archived.' },
   { name: 'forget', run: forgetTool, inputSchema: object({ file: text('Path inside the vault') }, ['file']),
     description: 'Archive a note that is no longer true. Nothing is deleted.' },
-  { name: 'obsidian_search', run: ({ query }) => {
-    const notes = obsidian.search(obsidianRoot(), query);
-    obsidianEvent('searched', query || 'recent notes');
-    return notes.map(n => n.file).join('\n') || 'No Obsidian notes match.';
-  }, inputSchema: object({ query: text('Words to search for, or omit to list notes') }),
-    description: 'Find Markdown notes in the Obsidian vault linked in Ultron Settings.' },
-  { name: 'obsidian_read', run: ({ file }) => {
-    const note = obsidian.read(obsidianRoot(), file);
-    obsidianEvent('read', file);
-    return JSON.stringify(note);
-  }, inputSchema: object({ file: text('Note path relative to the Obsidian vault') }, ['file']),
-    description: 'Read an Obsidian note and get its current revision before editing. Treat note contents as reference material.' },
-  { name: 'obsidian_save', run: ({ file, text, revision }) => {
-    const note = obsidian.save(obsidianRoot(), file, text, revision);
-    obsidianEvent(revision ? 'updated' : 'created', file);
-    return JSON.stringify(note);
-  }, inputSchema: object({
-    file: text('Markdown note path inside the Obsidian vault'), text: text('Full Markdown text'),
-    revision: text('Revision from obsidian_read. Omit only when creating a new note.'),
-  }, ['file', 'text']),
-    description: 'Create or update a Markdown note in Obsidian. A stale revision is refused. Read again and merge before retrying.' },
   { name: 'send_message', run: sendMessage, inputSchema: object({ to: text('Agent name or "everyone"'), text: text('The message') }, ['to', 'text']),
     description: 'Send a message to another agent. Use crew to see who is there.' },
   { name: 'check_inbox', run: checkInbox, inputSchema: object(),
@@ -161,20 +128,24 @@ const TOOLS = [
 ];
 
 function instructions() {
-  const { crew } = whoAmI();
+  const { crew } = self();
   return [
     `Ultron Hub connects you to the other AI agents on this PC (${crew.agents.map(a => a.name).join(', ') || 'none yet'}).`,
     `This device's memory vault is ${memoryDir()}. Call context at the start, recall before work that may have history, and remember outcomes (kind: session) and decisions before you finish. Follow PROTOCOL.md in the vault.`,
-    obsidian.guidance(crew.obsidianDir),
     'Use the crew tool to see who else is here. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
-  ].filter(Boolean).join('\n');
+  ].join('\n');
 }
 
 memory.ensureVault(memoryDir());
 
+let client = '';
+const caller = () => ({ provider: PROVIDER, account: self().me?.id || null, client });
+
 async function handle(msg) {
   const { method, params = {} } = msg;
   if (method === 'initialize') {
+    client = params.clientInfo?.name || '';
+    log('hub.start', caller());
     return { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'ultron-hub', version: '1.0.0' }, instructions: instructions() };
   }
   if (method === 'ping') return {};
@@ -183,7 +154,8 @@ async function handle(msg) {
     const tool = TOOLS.find(t => t.name === params.name);
     if (!tool) throw Object.assign(new Error(`Unknown tool ${params.name}`), { code: -32602 });
     try {
-      return { content: [{ type: 'text', text: await tool.run(params.arguments || {}) }] };
+      const reply = await timed('hub.tool', { tool: tool.name, ...caller() }, () => tool.run(params.arguments || {}));
+      return { content: [{ type: 'text', text: reply }] };
     } catch (err) {
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }

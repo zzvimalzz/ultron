@@ -2,6 +2,7 @@
 const crypto = require('crypto');
 const { detect, signedIn, signInStamp } = require('../hub/cli');
 const { attributeLimits } = require('./limits');
+const { log } = require('../hub/log');
 
 // Usage limits move while an account works, so checks are frequent; none of them calls a model.
 const REFRESH_MS = 5 * 60 * 1000;
@@ -53,7 +54,9 @@ function createDetection({ store, version, onChange, onReset }) {
     const job = chain.then(async () => {
       const account = store.get().accounts.find(a => a.id === id);
       if (!account) return null;
+      const start = Date.now();
       const found = await detect(account, { version });
+      log('plan.check', { account: id, provider: account.provider, state: found.state, ok: found.state !== 'error', windows: found.limits?.windows.length || 0, ms: Date.now() - start }, found.error);
       if (found.limits) found.limits = attributeLimits({ ...found.limits, checkedAt: found.checkedAt }, account, store.get().accounts);
       const earlier = account.limitsSeen && { state: 'ok', limits: account.limitsSeen, checkedAt: account.limitsSeen.checkedAt };
       const result = { ...merge(results.get(id) || earlier, found), stamp: signInStamp(account) };

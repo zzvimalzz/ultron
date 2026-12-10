@@ -111,7 +111,19 @@ function createUsage(cacheFile) {
     return Object.fromEntries(Object.entries(hits).filter(([id, hit]) => replied[id] <= hit.t + RECOVERED_MS));
   }
 
-  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, limitHits, ready: () => Boolean(ctx) };
+  // When each account last opened each skill, as far as the transcripts on disk show.
+  function skillUse(accounts) {
+    const used = {};
+    if (!ctx) return used;
+    for (const [file, rec] of Object.entries(scanner.records())) {
+      if (!Object.keys(rec.skills).length) continue;
+      const mine = used[attribute(file, rec, ctx, accounts)] ||= {};
+      for (const [name, t] of Object.entries(rec.skills)) mine[name] = Math.max(mine[name] || 0, t);
+    }
+    return used;
+  }
+
+  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, limitHits, skillUse, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers };

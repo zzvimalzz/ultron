@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { claudeAccountId } = require('./profiles');
 const { readJson, writeJson } = require('../hub/files');
+const { timed } = require('../hub/log');
 const { fromRows, isRow } = require('./usage/buckets');
 
 const SYNC_MS = 10 * 60 * 1000;
@@ -86,27 +87,27 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
     return task;
   }
 
+  async function upload(current) {
+    const list = accounts();
+    const key = keyOf(current.secret, list);
+    const updatedAt = Date.now();
+    const data = await usage.snapshot(list, key, updatedAt);
+    if (current !== connection) return;
+    const names = accountNames(list, key, new Set(data.rows.map(r => r[1])));
+    const snap = { v: 1, ...deviceInfo(), updatedAt, accounts: names, ...data };
+    const devices = await send(current, 'PUT', snap.deviceId, snap);
+    if (current !== connection) return;
+    cache.lastSyncAt = Date.now();
+    error = '';
+    remember(devices);
+  }
+
   function syncNow() {
     if (!ready()) return Promise.resolve();
     const current = connection;
-    current.upload ||= enqueue(current, async () => {
-      try {
-        const list = accounts();
-        const key = keyOf(current.secret, list);
-        const updatedAt = Date.now();
-        const data = await usage.snapshot(list, key, updatedAt);
-        if (current !== connection) return;
-        const names = accountNames(list, key, new Set(data.rows.map(r => r[1])));
-        const snap = { v: 1, ...deviceInfo(), updatedAt, accounts: names, ...data };
-        const devices = await send(current, 'PUT', snap.deviceId, snap);
-        if (current !== connection) return;
-        cache.lastSyncAt = Date.now();
-        error = '';
-        remember(devices);
-      } catch (err) {
-        if (current === connection) error = err.message;
-      }
-    }).finally(() => { current.upload = null; if (current === connection) onChange(); });
+    current.upload ||= enqueue(current, () => timed('sync.upload', {}, () => upload(current))
+      .catch(err => { if (current === connection) error = err.message; }))
+      .finally(() => { current.upload = null; if (current === connection) onChange(); });
     return current.upload;
   }
 

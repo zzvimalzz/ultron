@@ -99,7 +99,7 @@ function migrate(config) {
     delete a.pathHints;
   }
   config.memory ||= { dir: config.crew?.memoryDir || '', tidy: false, curator: { account: '', model: '' } };
-  config.crew = { connected: Boolean(config.crew?.connected) };
+  delete config.crew;
   delete config.ultron;
   config.setupDone ??= config.accounts.length > 0;
   if (!config.accounts.some(a => a.provider === 'chatgpt') && isInstalled('chatgpt')) {

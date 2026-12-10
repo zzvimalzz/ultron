@@ -104,11 +104,11 @@ async function moveAccount(id, targetId, side) {
   document.dispatchEvent(new Event('accountsreordered'));
 }
 
-// A terminal asks which folder to start in first; everything else opens straight away.
+// A target that runs in a folder asks which one first; everything else opens straight away.
 export function launch(id, targetId) {
   const account = accountById(id);
   const target = targetsOf(account).find(t => t.id === (targetId || account.openWith));
-  if (target?.terminal && !target.locked) openStartIn(account, folder => openAccount(account, target.id, folder));
+  if (target?.asksFolder && !target.locked) openStartIn(account, folder => openAccount(account, target.id, folder));
   else openAccount(account, targetId);
 }
 
@@ -162,8 +162,10 @@ export function mount(el) {
   on(root, 'click', '[data-edit]', btn => openEditor(btn.dataset.edit));
   on(root, 'click', '[data-menu]', btn => toggleMenu(btn.dataset.menu));
   on(root, 'click', '[data-open-with]', btn => {
+    const { account } = btn.closest('[data-account]').dataset;
     menuFor = null;
-    launch(btn.closest('[data-account]').dataset.account, btn.dataset.openWith);
+    render();
+    launch(account, btn.dataset.openWith);
   });
   on(root, 'click', '[data-sign-in]', async btn => {
     try { await signIn(btn.closest('[data-account]').dataset.account, 'cli'); } catch (err) { toastError(err); }

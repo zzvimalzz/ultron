@@ -1,12 +1,12 @@
 import { esc, on } from '../lib/dom.js';
 import { mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
-import { ICONS, button, onToggle, toggle, withSpinner } from '../lib/ui.js';
+import { ICONS, button, withSpinner } from '../lib/ui.js';
 import { api, state, loadTargets, saveConfig, toastError } from '../lib/state.js';
 import { openEditor } from './editor.js';
 
 const STEPS = ['Apps', 'Accounts', 'Memory', 'Ready'];
-const CONNECT_TIP = 'Gives Claude Code and Codex the Ultron Hub: shared memory and messages, plus the kiss and repo-structure skills. You can disconnect any time.';
+const CONNECT_TIP = 'Ultron adds its hub, a memory note and its skills to their settings on this PC.';
 const LAST = STEPS.length - 1;
 const SETTLE_MS = 450;
 
@@ -16,7 +16,6 @@ let apps = [];
 let statuses = {};
 let memoryChoice = 'new';
 let memoryDir = '';
-let connect = true;
 let onDone = () => {};
 
 export const isOpen = () => !el.hidden;
@@ -51,7 +50,7 @@ function body() {
   }
   if (step === 2) {
     return radio('new', 'Create a new vault') + radio('folder', 'Use an existing folder', `<span class="spacer"></span>${memoryDir ? `<span class="muted dir">${esc(memoryDir)}</span>` : ''}${button('Browse', { icon: ICONS.folder, attrs: 'data-memory-pick' })}`)
-      + `<div class="lrow"><span class="t">Connect agents</span><span class="info-tip" data-tip="${esc(CONNECT_TIP)}" aria-label="What connecting does">${ICONS.info}</span>${toggle('connect', connect, 'Connect agents')}</div>`;
+      + `<div class="lrow"><span class="t">Claude and Codex connect automatically</span><span class="info-tip" data-tip="${esc(CONNECT_TIP)}" aria-label="What connecting does">${ICONS.info}</span></div>`;
   }
   return `<div class="setup-done">${mascotSVG({ provider: 'claude', color: 2, mascot: { eyes: 'happy', accessory: 'party' } }, 120)}<h3>You're set</h3></div>`;
 }
@@ -84,7 +83,6 @@ export async function open() {
   step = 0;
   memoryChoice = 'new';
   memoryDir = '';
-  connect = true;
   el.classList.remove('settled');
   setTimeout(() => el.classList.add('settled'), SETTLE_MS);
   el.hidden = false;
@@ -103,7 +101,6 @@ async function finish() {
 async function applyMemory() {
   if (memoryChoice === 'folder' && !memoryDir) throw new Error('Choose a folder first');
   await api.memory.setDir(memoryChoice === 'folder' ? memoryDir : '');
-  if (connect) await api.connectAgents(true);
   state.config = await api.getConfig();
 }
 
@@ -130,7 +127,6 @@ export function mount(root) {
     const dir = await api.pickFolder();
     if (dir) { memoryDir = dir; memoryChoice = 'folder'; draw(); }
   });
-  onToggle(el, 'connect', value => { connect = value; draw(); });
   on(el, 'click', '[data-setup-back]', () => go(step - 1));
   on(el, 'click', '[data-setup-next]', async btn => {
     if (step === 2 && btn.dataset.setupNext === 'go') {

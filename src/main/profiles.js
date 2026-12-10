@@ -107,10 +107,4 @@ async function findShortcuts(exeName) {
   }
 }
 
-// Obsidian keeps its own list of vaults, so Settings can offer them.
-function obsidianVaults() {
-  const { vaults = {} } = readJson(path.join(ROAMING, 'obsidian', 'obsidian.json'), {});
-  return Object.values(vaults).map(v => v.path).filter(dir => fs.existsSync(path.join(dir, '.obsidian')));
-}
-
-module.exports = { obsidianVaults, LOCAL, ROAMING, findPackage, resolveDataDir, claudeAccountId, isRunning, profileReady, lastActivityAt, findShortcuts };
+module.exports = { LOCAL, ROAMING, findPackage, resolveDataDir, claudeAccountId, isRunning, profileReady, lastActivityAt, findShortcuts };

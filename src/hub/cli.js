@@ -238,7 +238,7 @@ async function detect(account, options) {
     return { ...base, ...(await DETECTORS[account.provider](account, options)), state: 'ok', checkedAt: Date.now() };
   } catch (err) {
     const plan = offlinePlan(account);
-    return { ...base, plan, tier: tierOf(account.provider, plan), state: err.state || 'error', checkedAt: Date.now() };
+    return { ...base, plan, tier: tierOf(account.provider, plan), state: err.state || 'error', error: err, checkedAt: Date.now() };
   }
 }
 

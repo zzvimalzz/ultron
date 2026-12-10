@@ -2,6 +2,7 @@
 // Claude Code deletes old transcripts, so what one counted is kept here for good: tokens and times, never what was said.
 const fs = require('fs');
 const path = require('path');
+const { log } = require('../../hub/log');
 
 // Codex compresses old rollouts in place, so a transcript is the same one with or without .zst.
 const keyOf = file => file.replace(/\.zst$/, '');
@@ -25,7 +26,7 @@ function createHistory(historyFile) {
       fs.renameSync(`${historyFile}.tmp`, historyFile);
       unsaved = false;
     } catch (err) {
-      console.error('Saving usage history failed:', err.message);
+      log('history.save', { ok: false }, err);
     }
   }
 

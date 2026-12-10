@@ -11,8 +11,16 @@ const CALLS_KEPT = 8;
 // A shell command that hands work to Codex, and the thread it resumes if it names one.
 const CODEX_RUN = /(?:^|[\s;&|(])codex(?:\.cmd|\.exe)?\s+(?:exec|e)\b(?:\s+resume\s+([0-9a-f-]{36}))?/;
 
+// A Codex agent opens a skill by reading its file in a CLI folder; Claude has a tool for it.
+const SKILL_FILE = /(?:\.codex|homes[\\/]+[\w-]+)[\\/]+skills[\\/]+([\w-]+)[\\/]+SKILL\.md/;
+
+// When the session last opened each skill.
+function addSkill(rec, t, name) {
+  if (name) rec.skills[name] = t;
+}
+
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], limitHit: null, ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], skills: {}, limitHit: null, ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -89,6 +97,7 @@ function readClaudeLine(rec, line) {
     if (block.type === 'tool_use') {
       addAct(rec, t, block.name, detailOf(block.input));
       addCodexCall(rec, t, block.input?.command);
+      if (block.name === 'Skill') addSkill(rec, t, block.input?.skill);
     } else if (block.type === 'text' && block.text?.trim()) addAct(rec, t, '', firstLine(block.text));
   }
   if (m.stop_reason) rec.ended = ENDS.includes(m.stop_reason);
@@ -143,7 +152,10 @@ function readCodexLine(rec, line) {
   }
   if (Number.isNaN(t)) return;
   if (d.type === 'event_msg' && (p.type === 'task_started' || p.type === 'task_complete')) rec.ended = p.type === 'task_complete';
-  if (d.type === 'response_item' && /call$/.test(p.type || '')) addAct(rec, t, ...codexCall(p));
+  if (d.type === 'response_item' && /call$/.test(p.type || '')) {
+    addAct(rec, t, ...codexCall(p));
+    addSkill(rec, t, SKILL_FILE.exec(line)?.[1]);
+  }
   if (d.type === 'response_item' && p.type === 'message' && p.role === 'assistant') {
     const text = (Array.isArray(p.content) ? p.content : []).map(c => c.text || '').join(' ');
     if (text.trim()) addAct(rec, t, '', firstLine(text));

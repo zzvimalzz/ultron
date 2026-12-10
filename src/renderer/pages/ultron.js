@@ -7,19 +7,14 @@ import { describe } from '../lib/activity.js';
 import { api, accountById, state, toastError } from '../lib/state.js';
 import { launch } from './accounts.js';
 import * as memoryView from './memory.js';
-import * as obsidianView from './obsidian.js';
+import * as healthView from './health.js';
 
 const ACT_TTL_MS = 120 * 1000;
 const REFRESH_MS = 10 * 1000;
 const PANEL_KEY = 'ultron.panel.open';
+const TABS = options([['map', 'Map'], ['memory', 'Memory'], ['health', 'Health']]);
 const TRAIL = 3;
-const KINDS = [['edit', 'Edit'], ['run', 'Run'], ['read', 'Read'], ['search', 'Search'], ['web', 'Web'], ['mcp', 'MCP'], ['memory', 'Memory'], ['obsidian', 'Obsidian'], ['agent', 'Agent']];
-// The shared note folders: each is one node on the map with a tab of its own.
-const VAULTS = {
-  memory: { name: 'Memory', icon: ICONS.book, hint: 'Memory · click to review' },
-  obsidian: { name: 'Obsidian', icon: ICONS.gem, hint: 'Obsidian · click to see its notes' },
-};
-
+const KINDS = [['edit', 'Edit'], ['run', 'Run'], ['read', 'Read'], ['search', 'Search'], ['web', 'Web'], ['mcp', 'MCP'], ['memory', 'Memory'], ['agent', 'Agent']];
 let root;
 let data = null;
 let graph = null;
@@ -36,9 +31,7 @@ const accountFor = id => accountById(id) || { name: 'Account', color: 1, mascot:
 const folderName = cwd => (cwd || '').split(/[\\/]/).filter(Boolean).pop() || 'Unknown folder';
 const folderKey = cwd => (cwd || '').toLowerCase().replaceAll('/', '\\').replace(/\\+$/, '');
 const hostOf = text => { try { return new URL(text).hostname.replace(/^www\./, ''); } catch { return ''; } };
-const actsOf = s => [...s.acts].reverse().map(a => describe(a, { memory: data.memoryDir, obsidian: data.obsidian?.dir }));
-// The Obsidian tab and legend entry exist only while a vault is linked.
-const viewKey = () => `${tab}|${Boolean(data.obsidian)}`;
+const actsOf = s => [...s.acts].reverse().map(a => describe(a, data.memoryDir));
 
 // Sessions an account owns, with Claude subagents only while they work.
 const visibleSessions = () => data.sessions.filter(s => accountById(s.agent) && (!s.parent || s.working));
@@ -78,7 +71,7 @@ function toolNode(s, act) {
 
 // The shared thing a tool call reaches: the memory vault, an MCP server, or a website. Calls to the same one meet at one node.
 function hubFor(act) {
-  if (VAULTS[act.kind]) return { id: act.kind, kind: act.kind };
+  if (act.kind === 'memory') return { id: 'memory', kind: 'memory' };
   if (act.server) return { id: `mcp:${act.server}`, name: act.server.replace(/[_-]+/g, ' '), kind: 'mcp', icon: ICONS.plug };
   if (act.kind !== 'web') return null;
   const host = hostOf(act.target);
@@ -92,25 +85,12 @@ function hubNode(hub, near) {
   };
 }
 
-function vaultNode(id, near, sub) {
-  const { name, icon, hint } = VAULTS[id];
+function memoryNode(near) {
+  const used = data.memoryEvents.at(-1);
   return {
-    id, r: 24, near, pull: 0.5, cls: `hub k-${id} ${data.connected ? '' : 'idle'}`, tip: esc(hint),
-    body: disc(24, icon, 20) + label(40, name, 'strong') + label(54, sub, 'sub'),
+    id: 'memory', r: 24, near, pull: 0.5, cls: 'hub k-memory', tip: 'Memory · click to review',
+    body: disc(24, ICONS.book, 20) + label(40, 'Memory', 'strong') + label(54, used ? `Used ${fmt.ago(used.t)}` : 'Empty', 'sub'),
   };
-}
-
-const lastUse = (events, otherwise) => (events.length ? `Used ${fmt.ago(events[events.length - 1].t)}` : otherwise);
-
-// `near` holds, per vault, a tool call that reached it.
-function vaultNodes(near) {
-  const nodes = [];
-  if (data.connected || near.memory) nodes.push(vaultNode('memory', near.memory, lastUse(data.memoryEvents, 'Empty')));
-  if (data.obsidian) {
-    const sub = data.connected ? lastUse(data.obsidian.events, `${data.obsidian.notes} notes`) : 'Not shared yet';
-    nodes.push(vaultNode('obsidian', near.obsidian, sub));
-  }
-  return nodes;
 }
 
 function folderNode(cwd, ids, near) {
@@ -129,7 +109,7 @@ function buildGraph() {
   const hubs = new Map();
   const sessions = visibleSessions();
   actions = new Map();
-  const vaultNear = {};
+  let memoryNear;
 
   for (const account of state.config.accounts.filter(a => !state.overview[a.id]?.launchOnly)) {
     nodes.push(accountNode(account, sessions.filter(s => s.agent === account.id && !s.parent)));
@@ -154,7 +134,7 @@ function buildGraph() {
       links.push({ a: `s:${s.id}`, b: tool.id, cls: `call k-${act.kind}`, len: 88 });
       const hub = hubFor(act);
       if (!hub) continue;
-      if (VAULTS[hub.id]) vaultNear[hub.id] ||= tool.id;
+      if (hub.id === 'memory') memoryNear ||= tool.id;
       else if (!hubs.has(hub.id)) hubs.set(hub.id, { hub, near: tool.id });
       links.push({ a: tool.id, b: hub.id, cls: `use k-${hub.kind}`, len: 95 });
     }
@@ -170,10 +150,8 @@ function buildGraph() {
     actions.set(`f:${folderKey(cwd)}`, () => api.openPath(cwd));
   }
   for (const { hub, near } of hubs.values()) nodes.push(hubNode(hub, near));
-  for (const node of vaultNodes(vaultNear)) {
-    nodes.push(node);
-    actions.set(node.id, () => { tab = node.id; render(); });
-  }
+  nodes.push(memoryNode(memoryNear));
+  actions.set('memory', () => { tab = 'memory'; render(); });
   return { nodes, links };
 }
 
@@ -206,26 +184,22 @@ function liveCard(s) {
     + `${subagents.length ? `<div class="lc-subs">${subagents.map(x => `<span class="lc-sub"><i></i>${esc(x.label)}</span>`).join('')}</div>` : ''}</div>`;
 }
 
-const connectHtml = () => (data.connected ? button('Disconnect', { attrs: 'data-connect="off"' })
-  : `<span class="connect-row">${button('Connect agents', { kind: 'primary', attrs: 'data-connect="on"' })}<span class="info-tip" data-tip="${tip('Gives Claude and Codex shared memory, messages, and the KISS and repo-structure skills.')}" aria-label="What connecting does">${ICONS.info}</span></span>`);
-
 function head() {
   const tools = tab === 'map' ? `${iconButton('data-panel', ICONS.list, 'Live sessions')}${iconButton('data-zen', zen ? ICONS.compress : ICONS.expand, 'Full screen')}` : '';
-  const tabs = [['map', 'Map'], ['memory', 'Memory'], ...(data.obsidian ? [['obsidian', 'Obsidian']] : [])];
-  return `<div class="uhead"><h1>Ultron</h1>${segmented('tab', options(tabs), tab)}<span class="live-count" id="ucount" hidden></span>`
-    + `<div class="head-actions"><span id="uconnect">${connectHtml()}</span>${tools}</div></div>`;
+  return `<div class="uhead"><h1>Ultron</h1>${segmented('tab', TABS, tab)}<span class="live-count" id="ucount" hidden></span>`
+    + `<div class="head-actions">${tools}</div></div>`;
 }
 
-const legend = () => `<div class="ulegend">${KINDS.filter(([kind]) => kind !== 'obsidian' || data.obsidian).map(([kind, name]) => `<span class="k-${kind}"><i></i>${name}</span>`).join('')}</div>`;
+const legend = () => `<div class="ulegend">${KINDS.map(([kind, name]) => `<span class="k-${kind}"><i></i>${name}</span>`).join('')}</div>`;
 
 function shell() {
   graph?.destroy();
   graph = null;
-  shownView = viewKey();
+  shownView = tab;
   if (tab !== 'map') {
     root.innerHTML = `<div class="umem">${head()}<div id="utab"></div></div>`;
     if (tab === 'memory') memoryView.load($('#utab', root), data.memoryDir);
-    else obsidianView.load($('#utab', root), data.obsidian);
+    else healthView.load($('#utab', root));
     return;
   }
   root.innerHTML = `<div class="umap ${panelOpen ? '' : 'nopanel'}" id="umap"><div class="ugraph" id="ugraph"></div>${head()}${legend()}`
@@ -235,7 +209,6 @@ function shell() {
 }
 
 function refresh() {
-  $('#uconnect', root).innerHTML = connectHtml();
   if (tab !== 'map') return;
   const sessions = topSessions();
   const busy = visibleSessions().filter(s => s.working && !s.parent).length;
@@ -250,7 +223,7 @@ function refresh() {
 export function render() {
   if (!data) {
     root.innerHTML = `<div class="umem">${skeleton('100%', '540px')}</div>`;
-  } else if (shownView !== viewKey()) {
+  } else if (shownView !== tab) {
     shell();
     if (tab === 'map') refresh();
   } else {
@@ -260,11 +233,8 @@ export function render() {
 
 export async function load() {
   data = await api.liveMap();
-  if (tab === 'obsidian' && !data.obsidian) tab = 'map';
-  if (shownView === viewKey()) {
-    if (tab === 'memory') memoryView.refresh(data.memoryDir);
-    if (tab === 'obsidian') obsidianView.update(data.obsidian);
-  }
+  if (shownView === 'memory') memoryView.refresh(data.memoryDir);
+  if (shownView === 'health') healthView.refresh();
   render();
 }
 
@@ -281,18 +251,7 @@ export const leave = () => { if (zen) setZen(false); };
 export function mount(el) {
   root = el;
   memoryView.mount(root);
-  obsidianView.mount(root);
   onSegment(root, 'tab', value => { tab = value; render(); });
-  on(root, 'click', '[data-connect]', async btn => {
-    const connect = btn.dataset.connect === 'on';
-    try {
-      state.config = await api.connectAgents(connect);
-      toast(connect ? 'Agents connected' : 'Agents disconnected');
-    } catch (err) {
-      toastError(err);
-    }
-    await load();
-  });
   on(root, 'click', '[data-zen]', () => setZen(!zen));
   on(root, 'click', '[data-panel]', () => {
     panelOpen = !panelOpen;

@@ -345,5 +345,6 @@ function drop(vault, item) {
 const lastReviewed = vault => /^Last reviewed: (\S+)/m.exec(read(vault, 'MEMORY.md') || '')?.[1] || '';
 
 module.exports = {
+  SECRET_PATTERNS, refuseSecrets,
   MEMORY_SECTIONS, lastReviewed, isVault, ensureVault, projectFor, context, recall, remember, update, forget, pending, confirm, reject, keep, drop, scanSecrets, mdFiles, titleOf,
 };

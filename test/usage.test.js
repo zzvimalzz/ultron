@@ -188,3 +188,15 @@ test('fixture timestamps stay inside the requested window', () => {
   const rec = readLines(emptyRecord(), 'claude', fs.readFileSync(path.join(home, '.claude', 'projects', file), 'utf8'));
   assert.ok(rec.msgs.every(m => m[0] > now - 4 * DAY && m[0] < now));
 });
+
+test('opening a skill is kept for both agents, but not editing a project\'s skill file', () => {
+  const claude = readLines(emptyRecord(), 'claude', jsonl([{ type: 'assistant', timestamp: '2026-01-01T00:00:00.000Z', message: { id: 'm', content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'kiss' } }] } }]));
+  assert.deepStrictEqual(Object.keys(claude.skills), ['kiss']);
+  const call = input => ({ timestamp: '2026-01-01T00:00:00.000Z', type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', input } });
+  const codex = readLines(emptyRecord(), 'chatgpt', jsonl([
+    call('cat C:\\agent\\.codex\\skills\\repo-structure\\SKILL.md'),
+    call('cat /agent/.ultron/homes/acct-9/skills/kiss/SKILL.md'),
+    call('cat src/hub/skills/other/SKILL.md'),
+  ]));
+  assert.deepStrictEqual(Object.keys(codex.skills).sort(), ['kiss', 'repo-structure']);
+});

@@ -18,10 +18,11 @@ const ideaFor = (account, project) => picked.get(`${account}|${project}`) || 'te
 
 function row(entry, { name, advice }) {
   const { minutes } = entry.expiring;
+  const cost = advice.cost[minutes];
   const chosen = ideaFor(entry.id, name);
   const chips = Object.entries(IDEAS).map(([id, [label]]) => `<button class="fc-idea" data-idea="${id}" aria-pressed="${id === chosen}">${label}</button>`).join('');
   return `<div class="fc-useup-row" data-job="${esc(entry.id)}" data-project="${esc(name)}">
-    <div class="fc-useup-name"><b>${esc(name)}</b><small>About ${share(advice.cost[minutes])} of its ${windowName(minutes).toLowerCase()} limit</small></div>
+    <div class="fc-useup-name"><b>${esc(name)}</b><small>${cost === undefined ? 'Cost not known yet' : `About ${share(cost)} of its ${windowName(minutes).toLowerCase()} limit`}</small></div>
     <div class="fc-ideas">${chips}<button class="fc-idea" data-own>Own idea</button></div>
     ${iconButton('data-copy', ICONS.copy, 'Copy prompt')}${button('Start', { kind: 'sm', attrs: 'data-start' })}</div>`;
 }
@@ -67,9 +68,9 @@ async function start(accountId, project, task) {
 function ownIdea(accountId, project) {
   const close = openModal(`<div class="modal" role="dialog" aria-modal="true" aria-label="Your own job">
     <div class="modal-head"><h2>A job for ${esc(project)}</h2></div>
-    <div class="modal-body field"><textarea class="input fc-own" rows="6" aria-label="What to do" placeholder="Add a dark theme to the settings screen"></textarea></div>
+    <div class="modal-body field"><textarea class="input" rows="6" aria-label="What to do" placeholder="Add a dark theme to the settings screen"></textarea></div>
     <div class="modal-foot"><span class="spacer"></span>${button('Cancel', { attrs: 'data-close' })}${button('Start', { kind: 'primary', attrs: 'data-start-own' })}</div></div>`);
-  const text = $('#modal .fc-own');
+  const text = $('#modal textarea');
   text.focus();
   $('#modal [data-start-own]').onclick = () => {
     if (!text.value.trim()) { text.focus(); return; }

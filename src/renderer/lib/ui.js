@@ -278,7 +278,6 @@ export const ICONS = {
   close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
   pause: '<svg viewBox="0 0 16 16"><path d="M5.8 4v8M10.2 4v8"/></svg>',
   desktop: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.5"/><path d="M6 14h4M8 11v3"/></svg>',
-  gem: '<svg viewBox="0 0 16 16"><path d="M9.5 1.8l3.3 4.4-1 5.6-3.6 2.4-4.6-2.7.6-5.2zM4.2 6.3L8 8.5l1.5-6.7M8 8.5l.2 5.7M8 8.5l3.8 3.3"/></svg>',
   book: '<svg viewBox="0 0 16 16"><path d="M2 3h4a2 2 0 0 1 2 2v8a1.5 1.5 0 0 0-1.5-1.5H2zM14 3h-4a2 2 0 0 0-2 2v8a1.5 1.5 0 0 1 1.5-1.5H14z"/></svg>',
   chevronRight: '<svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg>',
   terminal: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 7l2 1.5L5 10M8.5 10h2.5"/></svg>',

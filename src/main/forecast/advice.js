@@ -7,6 +7,9 @@ const JOB_HOURS = [0.5, 1, 2, 4];
 const OVERRUN = 1.5;
 // A limit can finish a job while the job leaves it at or under this.
 const FIT = 95;
+// With no cost to go on, a job is judged by what a limit has used: free up to ROOMY, tight up to LOW, else wait.
+const ROOMY = 50;
+const LOW = 80;
 const BURN_DAYS = 14;
 // Room in a long window is about to be lost when it resets this soon with at least this much unused.
 const EXPIRY_MS = 2 * DAY;
@@ -27,11 +30,12 @@ const newJob = (hours, burn) => ({ hours, typical: hours * burn, heavy: hours * 
 
 // Whether a job, { hours, typical, heavy } in tokens, can finish on an account: `go` if even the heavy size fits every
 // window, `tight` if only the typical one does. Only what lands before a window's reset adds to what it has used, and
-// `running` (tokens an hour) is what the account is already burning. `until` is the reset that makes room.
+// `running` (tokens an hour) is what the account is already burning. `until` is the reset that makes room. Windows in
+// `unsized` have no cost yet (too little history), so their room alone decides.
 function advise(windows, job, { running = 0, now }) {
   const cost = {};
   const after = {};
-  const unknown = [];
+  const unsized = [];
   const full = [];
   const tooBig = [];
   let status = null;
@@ -39,9 +43,16 @@ function advise(windows, job, { running = 0, now }) {
   const worsen = next => { if (!status || ORDER.indexOf(next) > ORDER.indexOf(status)) status = next; };
   for (const w of windows) {
     if (w.status === 'limited') { worsen('paused'); until = Math.max(until, w.resetsAt); continue; }
-    if (!job.typical) continue;
     const k = w.k || w.learned?.k;
-    if (!k) { unknown.push(w.minutes); continue; }
+    if (!k || !job.typical) {
+      unsized.push(w.minutes);
+      after[w.minutes] = w.percent;
+      if (w.percent <= LOW) { worsen(w.percent > ROOMY ? 'tight' : 'go'); continue; }
+      worsen('wait');
+      full.push(w.minutes);
+      until = Math.max(until, w.resetsAt);
+      continue;
+    }
     const length = w.minutes / 60;
     // An unstarted window starts along with the job.
     const left = w.resetsAt > now ? (w.resetsAt - now) / HOUR : length;
@@ -58,8 +69,7 @@ function advise(windows, job, { running = 0, now }) {
     if (cost[w.minutes] * Math.min(1, length / job.hours) > FIT) tooBig.push(w.minutes);
     else until = Math.max(until, w.resetsAt);
   }
-  if (unknown.length && (status === 'go' || status === 'tight')) status = 'unknown';
-  return { status: status || 'unknown', cost, after, until: tooBig.length && status !== 'paused' ? 0 : until, full, tooBig, unknown };
+  return { status, cost, after, until: tooBig.length && status !== 'paused' ? 0 : until, full, tooBig, unsized };
 }
 
 // The long window whose spare room will be lost at a reset coming up soon, or null.

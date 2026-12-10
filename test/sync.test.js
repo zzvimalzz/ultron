@@ -153,6 +153,9 @@ test('two devices share totals through the server and match accounts by email wi
     const merged = await laptop.sync.merged({ range: '24h' });
     assert.strictEqual(merged.totals.total, 3 * 1160);
     assert.strictEqual(merged.accounts.length, 1, 'the same email on both devices is one account');
+    const [{ id }] = merged.accounts;
+    assert.strictEqual(merged.perAccount[id]?.total, 3 * 1160, 'the page finds this PC’s account by its id');
+    assert.strictEqual(merged.timeline.buckets.reduce((sum, b) => sum + (b.byAccount[id]?.total || 0), 0), 3 * 1160);
     assert.strictEqual(requests[0].auth, 'Bearer shared-token');
     assert.strictEqual(saved.size, 2);
 

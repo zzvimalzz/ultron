@@ -31,18 +31,18 @@ function appendEvent(event) {
   fs.appendFileSync(EVENTS_FILE, `${JSON.stringify({ t: Date.now(), ...event })}\n`);
 }
 
-// Events are append-only; only the recent tail matters, so at most the last `bytes` are parsed.
-function recentEvents(since, bytes = 256 * 1024) {
+// For append-only files of JSON lines where only the recent tail matters: at most the last `bytes` are parsed.
+function tailJson(file, bytes) {
   let fd;
   try {
-    fd = fs.openSync(EVENTS_FILE, 'r');
+    fd = fs.openSync(file, 'r');
     const size = fs.fstatSync(fd).size;
     const start = Math.max(0, size - bytes);
     const buf = Buffer.alloc(size - start);
     fs.readSync(fd, buf, 0, buf.length, start);
     return buf.toString('utf8').split('\n').slice(start ? 1 : 0)
       .map(line => { try { return JSON.parse(line); } catch { return null; } })
-      .filter(e => e && e.t >= since);
+      .filter(Boolean);
   } catch {
     return [];
   } finally {
@@ -50,4 +50,6 @@ function recentEvents(since, bytes = 256 * 1024) {
   }
 }
 
-module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, EVENTS_FILE, readJson, writeJson, appendEvent, recentEvents };
+const recentEvents = since => tailJson(EVENTS_FILE, 256 * 1024).filter(e => e.t >= since);
+
+module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, EVENTS_FILE, readJson, writeJson, appendEvent, tailJson, recentEvents };

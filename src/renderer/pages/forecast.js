@@ -1,7 +1,7 @@
 import { $, $$, cssVar, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { heatGrid, projectionChart, stackedBars } from '../lib/charts.js';
-import { CONFIDENCE, NO_ADVICE, STATUS, VERDICTS, brief, continueTargets, gauge, pct, rate, share, verdict } from '../lib/forecast.js';
+import { CONFIDENCE, STATUS, VERDICTS, brief, continueTargets, gauge, pct, rate, share, verdict } from '../lib/forecast.js';
 import { LIMIT_NOTES, windowName } from '../lib/limits.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
@@ -172,24 +172,26 @@ function learningCard() {
 }
 
 const JOB_NOTE = 'Jobs are sized from past runs of the project, or your usual tokens per hour. Good to go means even a heavy run should finish; '
-  + 'Tight means a typical one fits but a heavy one could stop halfway. Accounts with room about to expire are picked first.';
+  + 'Tight means a typical one fits but a heavy one could stop halfway. Until there is enough history to size a job, the room left on each limit decides. '
+  + 'Accounts with room about to expire are picked first.';
 const jobLabel = hours => (hours < 1 ? `${hours * 60} min` : `${hours} h`);
 const spare = a => 100 - Math.max(...Object.values(a.after));
 const limitNames = minutes => minutes.map(m => windowName(Number(m)).toLowerCase()).join(' and ');
 const lapses = ({ unused, minutes, resetsAt }) => `${share(unused)} of its ${limitNames([minutes])} limit expires ${fmt.resetTime(resetsAt)}`;
+const usedNow = (a, minutes) => minutes.map(m => `${windowName(m)} ${Math.round(a.after[m])}% used`).join(', ');
 
 // What a job would do to one account, in a sentence.
 function jobDetail(a) {
-  const missing = a.unknown.length ? `No ${a.unknown.map(windowName).join(' or ').toLowerCase()} estimate` : '';
-  if (a.status === 'unknown') return missing || 'More usage history needed';
-  if (a.status === 'wait' || a.status === 'paused') {
-    const detail = a.status === 'paused' ? `Paused until ${fmt.resetTime(a.until)}`
-      : a.tooBig.length ? `Too big to finish within one ${limitNames(a.tooBig)} limit`
-        : `Would run out of ${limitNames(a.full)} usage${a.until ? ` · resets ${fmt.resetTime(a.until)}` : ''}`;
-    return missing ? `${detail} · ${missing}` : detail;
+  if (a.status === 'paused') return `Paused until ${fmt.resetTime(a.until)}`;
+  if (a.status === 'wait') {
+    if (a.tooBig.length) return `Too big to finish within one ${limitNames(a.tooBig)} limit`;
+    const short = a.full.every(m => a.unsized.includes(m)) ? usedNow(a, a.full) : `Would run out of ${limitNames(a.full)} usage`;
+    return `${short}${a.until ? ` · resets ${fmt.resetTime(a.until)}` : ''}`;
   }
   const uses = Object.entries(a.cost).map(([minutes, cost]) => `${share(cost)} of its ${limitNames([minutes])} limit`).join(' and ');
-  return `Uses ${uses}, leaving ${Math.round(spare(a))}% spare${a.status === 'tight' ? ' · a heavier run could stop halfway' : ''}`;
+  const detail = a.unsized.length ? [uses && `Uses ${uses}`, usedNow(a, a.unsized)].filter(Boolean).join(' · ')
+    : `Uses ${uses}, leaving ${Math.round(spare(a))}% spare`;
+  return `${detail}${a.status === 'tight' ? ' · a heavier run could stop halfway' : ''}`;
 }
 
 function jobRow({ account, entry, a }, project) {
@@ -208,13 +210,13 @@ function jobRow({ account, entry, a }, project) {
 function advisor() {
   const known = (state.forecast.projects || []).map(p => ({ ...p, usual: Object.entries(p.accounts).sort((x, y) => y[1] - x[1])[0]?.[0] }));
   const project = known.find(p => p.name === jobProject);
-  const list = rows().filter(r => r.entry).map(r => ({ ...r, a: (project ? r.entry.advice.projects[project.name] : r.entry.advice.lengths[jobHours]) || NO_ADVICE }));
+  const list = rows().filter(r => r.entry).map(r => ({ ...r, a: project ? r.entry.advice.projects[project.name] : r.entry.advice.lengths[jobHours] }));
   if (!list.length) return '';
   const expiresAt = r => r.entry.expiring?.resetsAt ?? Number.MAX_SAFE_INTEGER;
   const fits = list.filter(r => r.a.status === 'go' || r.a.status === 'tight')
     .sort((x, y) => (x.a.status === 'tight') - (y.a.status === 'tight') || expiresAt(x) - expiresAt(y)
       || (y.account.id === project?.usual) - (x.account.id === project?.usual) || spare(y.a) - spare(x.a));
-  const soonest = list.filter(r => r.a.until && !r.a.unknown.length).sort((x, y) => x.a.until - y.a.until)[0];
+  const soonest = list.filter(r => r.a.until).sort((x, y) => x.a.until - y.a.until)[0];
   const what = project ? esc(project.name) : 'it';
   const [{ account, a, entry } = {}] = fits;
   const said = fits.length

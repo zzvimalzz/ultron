@@ -190,10 +190,23 @@ test('a job fits on what is used now, not on where the whole window is heading',
 
   const paused = judge([win(300, 100, NOW + HOUR, { status: 'limited' }), roomy[1]], job(2));
   assert.deepStrictEqual([paused.status, paused.until], ['paused', NOW + HOUR]);
-  assert.strictEqual(judge(roomy, job(0)).status, 'unknown', 'no size, no estimate');
-  const uncalibrated = win(WEEKLY, 97, NOW + 3 * DAY, { k: 0 });
-  const partial = judge([roomy[0], uncalibrated], job(2));
-  assert.deepStrictEqual([partial.status, partial.unknown], ['unknown', [WEEKLY]]);
+});
+
+test('with too little history to size a job, the room left on each limit decides', () => {
+  const { advise, newJob } = require('../src/main/forecast/advice');
+  const judge = (session, week) => advise([
+    { minutes: 300, percent: session, resetsAt: NOW + HOUR, status: 'ok' },
+    { minutes: WEEKLY, percent: week, resetsAt: NOW + 3 * DAY, status: 'ok' },
+  ], newJob(1, 0), { now: NOW });
+  const free = judge(0, 12);
+  assert.deepStrictEqual([free.status, free.unsized, free.after], ['go', [300, WEEKLY], { 300: 0, [WEEKLY]: 12 }]);
+  assert.strictEqual(judge(0, 70).status, 'tight');
+  const low = judge(10, 90);
+  assert.deepStrictEqual([low.status, low.full, low.until], ['wait', [WEEKLY], NOW + 3 * DAY]);
+
+  const mixed = advise([{ minutes: 300, percent: 10, resetsAt: NOW + HOUR, status: 'ok', k: 1000 },
+    { minutes: WEEKLY, percent: 20, resetsAt: NOW + 3 * DAY, status: 'ok' }], { hours: 1, typical: 5000, heavy: 5000 }, { now: NOW });
+  assert.deepStrictEqual([mixed.status, mixed.cost, mixed.unsized], ['go', { 300: 5 }, [WEEKLY]]);
 });
 
 test('room is expiring only when a long window resets soon with enough left over', () => {

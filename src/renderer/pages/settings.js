@@ -4,6 +4,7 @@ import { brandSVG } from '../lib/mascots.js';
 import { ICONS, button, errorText, onSegment, onSelect, onToggle, openModal, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
 import { api, state, loadModels, saveConfig } from '../lib/state.js';
 import * as setup from './setup.js';
+import * as skills from './skills.js';
 
 const THEMES = options([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]);
 const CLOUDFLARE_PROMPT = `Set up Ultron device sync in my Cloudflare account. Carry out the setup and verify it.
@@ -16,7 +17,6 @@ const CLOUDFLARE_PROMPT = `Set up Ultron device sync in my Cloudflare account. C
 let root;
 let info = { version: '', userData: '' };
 let syncInfo = { enabled: false, devices: [] };
-let obsidianVaults = [];
 let syncBusy = false;
 
 const UPDATE_TEXT = {
@@ -40,18 +40,10 @@ export function refreshUpdate() {
   if (slot) slot.innerHTML = updateButton();
 }
 
-const folderRow = (label, kind, value, placeholder, reset) => row(label,
-  `<div class="input-row"><input class="input" style="width:260px" readonly value="${esc(value || '')}" placeholder="${placeholder}" aria-label="${label}">`
-  + `${value ? button(reset, { kind: 'ghost', attrs: `data-folder="${kind}" data-clear` }) : ''}`
-  + `${button('Browse', { icon: ICONS.folder, attrs: `data-folder="${kind}"` })}</div>`);
-
-// Vaults Obsidian already knows are offered first; Browse covers any other folder.
-function obsidianRow(dir) {
-  if (dir || !obsidianVaults.length) return folderRow('Obsidian vault', 'obsidian', dir, 'Optional: share notes with agents', 'Unlink');
-  const found = obsidianVaults.map(v => ({ value: v, label: v.split(/[\\/]/).pop(), hint: v }));
-  return row('Obsidian vault', `<div class="input-row">${select('obsidianVault', [{ value: '', label: 'Found on this PC' }, ...found], '')}`
-    + `${button('Browse', { icon: ICONS.folder, attrs: 'data-folder="obsidian"' })}</div>`);
-}
+const memoryFolderRow = dir => row('Memory folder',
+  `<div class="input-row"><input class="input" style="width:260px" readonly value="${esc(dir || '')}" placeholder="Default (.ultron\\memory)" aria-label="Memory folder">`
+  + `${dir ? button('Reset', { kind: 'ghost', attrs: 'data-memory-folder data-clear' }) : ''}`
+  + `${button('Browse', { icon: ICONS.folder, attrs: 'data-memory-folder' })}</div>`);
 
 // The curator needs an account that can run models, and that account's own model list.
 function memoryRows(memory) {
@@ -59,8 +51,7 @@ function memoryRows(memory) {
   const models = state.models[memory.curator.account];
   const choices = models?.length ? models.map(m => ({ value: m.id, label: m.label, hint: m.description })) : [{ value: '', label: models ? 'Default' : 'Loading…' }];
   return [
-    folderRow('Memory folder', 'memory', memory.dir, 'Default (.ultron\\memory)', 'Reset'),
-    obsidianRow(memory.obsidianDir),
+    memoryFolderRow(memory.dir),
     row('Keep memory tidy', toggle('tidy', memory.tidy, 'Keep memory tidy')),
     ...(memory.tidy ? [
       row('Tidy with', select('curatorAccount', eligible.map(a => ({ value: a.id, label: a.name })), memory.curator.account)),
@@ -129,15 +120,19 @@ export function render() {
         row('Setup', button('Run setup again', { attrs: 'data-run-setup' })),
       ])}
       ${group('Memory', memoryRows(cfg.memory))}
+      ${group(skills.heading(), skills.rows())}
       ${group('Devices', syncRows())}
-      ${group('Data', [row('Ultron data', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-data' }))])}
+      ${group('Data', [
+        row('Ultron data', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-data' })),
+        row('Activity log', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-log' })),
+      ])}
       ${group('About', [`<div class="about"><span class="brand-mark lg">${brandSVG(30)}</span><span>Ultron ${esc(info.version)}</span></div>`,
         row('Updates', `<span data-update>${updateButton()}</span>`)])}
     </div>`;
 }
 
 export async function load() {
-  [info, syncInfo, obsidianVaults] = await Promise.all([api.info(), api.sync.status(), api.obsidian.vaults()]);
+  [info, syncInfo] = await Promise.all([api.info(), api.sync.status(), skills.load()]);
   render();
   // The list comes from the account's CLI, which can take a few seconds, so the page shows first.
   const { tidy, curator } = state.config.memory;
@@ -153,7 +148,9 @@ export function mount(el) {
   onSegment(root, 'theme', async v => { await saveConfig({ theme: v }); document.dispatchEvent(new Event('themechange')); render(); });
   onToggle(root, 'minimize', async value => { await saveConfig({ closeOnLaunch: value }); render(); });
   onToggle(root, 'alerts', async value => { await saveConfig({ limitAlerts: value }); render(); });
+  skills.mount(root, render);
   on(root, 'click', '[data-open-data]', () => api.openPath(info.userData));
+  on(root, 'click', '[data-open-log]', () => api.openPath(info.logDir));
   on(root, 'click', '[data-run-setup]', () => setup.open());
   // A download or a finished update shows on the button itself, so only the other outcomes need a toast.
   on(root, 'click', '[data-check-update]', btn => withSpinner(btn, async () => {
@@ -161,27 +158,18 @@ export function mount(el) {
     if (text) toast(text);
   }));
   on(root, 'click', '[data-install-update]', () => api.installUpdate());
-  const setFolder = async (kind, dir) => {
+  on(root, 'click', '[data-memory-folder]', async btn => {
+    const dir = btn.hasAttribute('data-clear') ? '' : await api.pickFolder();
+    if (dir === null) return;
     try {
-      if (kind === 'obsidian') {
-        state.config = await api.obsidian.setDir(dir);
-        const linked = state.config.crew.connected ? 'Obsidian vault linked' : 'Vault linked · Connect agents on the Ultron page to share it';
-        toast(dir ? linked : 'Obsidian vault unlinked');
-      } else {
-        const created = await api.memory.setDir(dir);
-        state.config = await api.getConfig();
-        toast(created ? 'Vault ready' : 'Using existing vault');
-      }
+      const created = await api.memory.setDir(dir);
+      state.config = await api.getConfig();
+      toast(created ? 'Vault ready' : 'Using existing vault');
     } catch (err) {
       toast(errorText(err), { kind: 'error' });
     }
     render();
-  };
-  on(root, 'click', '[data-folder]', async btn => {
-    const dir = btn.hasAttribute('data-clear') ? '' : await api.pickFolder();
-    if (dir !== null) setFolder(btn.dataset.folder, dir);
   });
-  onSelect(root, 'obsidianVault', dir => { if (dir) setFolder('obsidian', dir); });
   onToggle(root, 'sync', async enabled => {
     if (syncBusy) return;
     try { syncInfo = await api.sync.save({ enabled }); render(); } catch (err) { toast(errorText(err), { kind: 'error' }); }
@@ -212,7 +200,7 @@ export function mount(el) {
     if (!device) return;
     const close = openModal(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="forget-device-title">
       <div class="modal-head"><h2 id="forget-device-title">Forget ${esc(device.name)}?</h2></div>
-      <div class="modal-body sync-confirm">This deletes its saved usage from the server and hides its future uploads on this PC. Turn off sync on that device to stop uploads.</div>
+      <div class="modal-body confirm">This deletes its saved usage from the server and hides its future uploads on this PC. Turn off sync on that device to stop uploads.</div>
       <div class="modal-foot"><span class="spacer"></span>${button('Cancel', { kind: 'ghost', attrs: 'data-close' })}${button('Forget device', { attrs: 'data-confirm-forget' })}</div></div>`);
     $('#modal [data-close]').focus();
     $('#modal [data-confirm-forget]').addEventListener('click', async () => {

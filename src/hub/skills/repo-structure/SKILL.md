@@ -1,41 +1,51 @@
 ---
 name: repo-structure
-description: Keep a repository clean and well organised. Use whenever you add files or code, and before finishing, to enforce clear module boundaries, no duplicated logic, comments only for the non-obvious why, and no AI-flavoured boilerplate.
+description: Keeps a repository clean, organised and maintainable. Use whenever adding or moving code or files, starting a project or finishing a change, to enforce clear module boundaries, shared code instead of copies, comments only where they help and nothing private in the repository.
 ---
 
 # Repo structure
 
-Follow the layout the repository already has. If it has its own conventions (AGENTS.md, CLAUDE.md, a project skill), they come first.
+Leave the repository so that someone new can find things, understand them and change them safely. The `kiss` skill decides whether code should exist; this one decides where it lives and how it reads. The repository's own conventions (AGENTS.md, CLAUDE.md, a project skill) come first, then the surrounding code.
 
-## Layout
+## Place it
 
-- One responsibility per module. Split a file that mixes concerns, such as data access and rendering.
-- Put new code where similar code already lives. Create a new folder only when several files share a purpose.
-- Shared helpers go in the project's existing shared location, and only when two or more places use them.
-- Keep tests, tools and generated output out of shipped source.
+- Follow the layout that exists. In a new project, group code by feature, with one shared folder for what features have in common and one folder for tests.
+- Give each module one responsibility. Split a file that mixes concerns, such as data access and screen rendering.
+- Point dependencies one way: shared code never imports a feature, and features don't reach into each other.
+- Keep configuration in one place. What differs per machine or deployment (URLs, keys, paths) stays out of the code, with a committed example file of placeholder values.
+- Add a folder or layer only when several files need it. A catch-all `utils`, `helpers` or `misc` file hides what it holds, so name shared modules after what they do.
 
-## No repetition
+## Reuse it
 
-- Near-duplicate logic (same steps, different values) becomes one function, component or data table.
-- Variants that differ only in data belong in a table, not in copied functions.
-- Before writing a helper, search for an existing one.
+- Before writing a function, search the repository for the behaviour, not only the name you would give it.
+- If it exists, call it. If it is buried inside one feature, move it to the shared place and have both callers use it.
+- Variants that differ only in data become one function and a table, not copies.
+- Give shared code a name and signature a stranger could call correctly, and test it.
 
-## Comments
+## Make it readable
 
-- Comment only the non-obvious why: a platform quirk, a data-format detail, a deliberate trade-off.
-- No narrating comments, section banners, commented-out code, or doc comments that repeat the signature.
+- Use specific names (`parseInvoice`, `lastSyncedAt`), not `data`, `handler`, `manager` or `utils2`.
+- Comment only what the code can't say: why, a platform quirk, a deliberate trade-off. When a comment would explain what the code does, make the code clearer instead.
+- Remove narrating comments, section banners, commented-out code, doc comments that repeat the signature, and notes about the edit itself ("changed to", "new version", "as requested").
+- Remove redundant wrappers, catch-and-rethrow, empty branches and checks for values that can't be missing.
 
-## Naming and boilerplate
+## Keep private things out
 
-- Specific names (`parseInvoice`, `lastSyncedAt`), not generic ones (`data`, `handler`, `utils2`, `manager`).
-- No redundant wrappers, no catch-and-rethrow, no empty `else`, no checks for values that can't be missing.
-- No placeholder text, unowned TODOs, or example code left behind.
-- No personal details in code, comments, configs or fixtures: names, emails, machine paths, account IDs or tokens.
+Treat the repository as if it will be public tomorrow. Code, comments, commit messages, docs, fixtures and screenshots hold none of these:
+
+- Secrets: keys, tokens, passwords, cookies, connection strings.
+- Personal and machine details: names, emails, account IDs, home-folder paths, internal hostnames.
+- Private working material: plans, roadmaps, task notes, remarks from chat or review. Keep it outside the repository or in a git-ignored folder.
+
+Use made-up data in tests and examples.
 
 ## Before finishing
 
-1. List the files you touched (`git status`).
-2. Check each against the rules above.
-3. Extract shared code, delete noise, rename vague identifiers, then run the tests.
+1. List what changed (`git status`, `git diff`), new files included.
+2. Check each file against the sections above.
+3. Check that the README and setup steps match the behaviour, and remove docs for removed code.
+4. Run the tests and linters. Fix what fails and check again.
+
+Keep unrelated reorganisation out of the change; suggest it instead.
 
 <!-- Installed by Ultron -->

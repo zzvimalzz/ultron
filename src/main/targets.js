@@ -7,6 +7,7 @@ const { shell } = require('electron');
 const { LOCAL, findPackage } = require('./profiles');
 const { CLIS, exists, which, cliEnv, modelArgs } = require('../hub/cli');
 const { HUB_DIR } = require('../hub/files');
+const { needsOwnHome } = require('./limits');
 
 // multiDesktop: Claude runs one window per --user-data-dir; ChatGPT is a single-instance MSIX.
 // A provider with no CLIS row is launch-only: it opens in the browser with no CLI home or plan badge (see .doc/notes/gemini.md and grok.md).
@@ -49,10 +50,11 @@ function detached(cmd, args, options = {}) {
 }
 
 // `start` gives the CLI its own console window with real stdio; a detached spawn would hand it NUL handles.
-// A batch file needs its own `cmd /s`, or the quotes around a path or an argument get stripped.
-function inTerminal(title, exe, args, env, cwd = os.homedir()) {
+// A batch file needs its own `cmd /s`, or the quotes around a path or an argument get stripped. `keepOpen` uses the same
+// wrapper so that a command which exits with an error leaves its message on screen.
+function inTerminal(title, exe, args, env, cwd = os.homedir(), keepOpen = false) {
   const run = `"${exe}"${args.map(a => ` ${a}`).join('')}`;
-  const line = `"start "${title.replace(/"/g, '')}" /D "${cwd}" ${/\.(cmd|bat)$/i.test(exe) ? `cmd /d /s /k "${run}"` : run}"`;
+  const line = `"start "${title.replace(/"/g, '')}" /D "${cwd}" ${keepOpen || /\.(cmd|bat)$/i.test(exe) ? `cmd /d /s /k "${run}"` : run}"`;
   return detached('cmd.exe', ['/d', '/s', '/c', line], { env, windowsHide: true, windowsVerbatimArguments: true });
 }
 
@@ -75,13 +77,18 @@ const TARGETS = [
   { id: 'claude-desktop', label: 'Claude Desktop', provider: 'claude',
     locate: () => CLAUDE_EXES.find(exists) || null,
     open: (exe, a) => detached(exe, splitArgs(a.args)) },
-  { id: 'claude-cli', label: 'Claude Code CLI', provider: 'claude', cli: true,
+  { id: 'claude-cli', label: 'Claude Code CLI', provider: 'claude', cli: true, asksFolder: true,
     locate: () => which('claude'),
     open: (exe, a, ctx) => inTerminal('Claude Code', exe, [...modelArgs(a), ...(ctx.resume ? ['--resume', ctx.resume] : []), ...promptArg(ctx.prompt)], cliEnv(a), ctx.cwd) },
+  // The account's model and effort are left out: `remote-control` takes neither. The session appears under whoever
+  // is signed in, so it never borrows another account's sign-in.
+  { id: 'claude-remote', label: 'Remote Control', provider: 'claude', cli: true, asksFolder: true, ownLogin: true,
+    locate: () => which('claude'),
+    open: (exe, a, ctx) => inTerminal('Claude Remote Control', exe, ['remote-control'], cliEnv(a), ctx.cwd, true) },
   { id: 'chatgpt-desktop', label: 'ChatGPT Desktop', provider: 'chatgpt',
     locate: chatgptAppId,
     open: appId => detached('explorer.exe', [`shell:AppsFolder\\${appId}`]) },
-  { id: 'codex-cli', label: 'Codex CLI', provider: 'chatgpt', cli: true,
+  { id: 'codex-cli', label: 'Codex CLI', provider: 'chatgpt', cli: true, asksFolder: true,
     locate: () => which('codex'),
     open: (exe, a, ctx) => inTerminal('Codex', exe, [...modelArgs(a), ...(ctx.resume ? ['resume', ctx.resume] : []), ...promptArg(ctx.prompt)], cliEnv(a), ctx.cwd) },
   // VS Code is single-instance, so an account with its own CLI home gets its own user-data folder and window.
@@ -107,7 +114,7 @@ function availableTargets(account, accounts) {
   return TARGETS.filter(t => !t.provider || t.provider === account.provider)
     .filter(t => !(t.cli && isLaunchOnly(account.provider)))
     .filter(t => t.locate())
-    .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), terminal: t.id === PROVIDERS[account.provider].cliTarget, locked: lockedReason(account, accounts, t) }));
+    .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), asksFolder: Boolean(t.asksFolder), locked: lockedReason(account, accounts, t) }));
 }
 
 // `ctx` is { cwd, resume, prompt }: the folder to start in, the session to continue and the CLI's opening message.
@@ -117,6 +124,7 @@ async function openAccount(account, targetId, accounts, ctx = {}) {
   if (!located) throw new Error(`${target.label} isn't installed`);
   const locked = lockedReason(account, accounts, target);
   if (locked) throw new Error(locked);
+  if (target.ownLogin && needsOwnHome(account, accounts)) throw new Error('Not signed in');
   await target.open(located, account, ctx);
   return target.id;
 }
