@@ -251,6 +251,7 @@ export const leave = () => { if (zen) setZen(false); };
 export function mount(el) {
   root = el;
   memoryView.mount(root);
+  healthView.mount(root);
   onSegment(root, 'tab', value => { tab = value; render(); });
   on(root, 'click', '[data-zen]', () => setZen(!zen));
   on(root, 'click', '[data-panel]', () => {

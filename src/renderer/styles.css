@@ -377,6 +377,11 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .mem-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--sp-4); align-items: start; }
 .mem-grid > .stack { display: flex; flex-direction: column; gap: var(--sp-4); }
 .mh { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
+.skill-use { list-style: none; margin: var(--sp-2) 0 0; padding: 0; font-variant-numeric: tabular-nums; }
+.skill-use li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); height: 26px; padding-left: var(--sp-3); color: var(--text-2); }
+.skill-use.paged { min-height: calc(6 * 26px); }
+.skill-head { display: flex; align-items: center; justify-content: space-between; min-height: 28px; }
+.skill-use li span:last-child { color: var(--text-3); white-space: nowrap; }
 .health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--sp-4); align-items: start; }
 .mrow { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) 0; border-top: 1px solid var(--border); font-size: var(--fs-small); }
 .mh + .mrow { border-top: 0; }
