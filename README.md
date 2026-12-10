@@ -6,12 +6,14 @@
 
 **A live map, launcher and usage dashboard for your Claude and ChatGPT desktop accounts.**
 
+**[ultron.swymble.com](https://ultron.swymble.com)**
+
 ![Windows](https://img.shields.io/badge/Windows-11-0078d4?logo=windows&logoColor=white)
 ![Electron](https://img.shields.io/badge/Electron-39-47848f?logo=electron&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 ![Personal project](https://img.shields.io/badge/Personal%20project-use%20at%20your%20own%20risk-orange)
 
-[Install](#install) · [Using Ultron](#using-ultron) · [Features](#features) · [Development](#development) · [License](#license)
+[Website](https://ultron.swymble.com) · [Download](../../releases/latest) · [Install](#install) · [Using Ultron](#using-ultron) · [Features](#features) · [Development](#development) · [License](#license)
 
 <br>
 
@@ -63,6 +65,10 @@ Drag a node, scroll to zoom, drag the background to pan and double-click it to f
 
 ### See where your limits are heading
 
+<p align="center">
+  <img src="docs/screenshots/forecast.png" alt="The Forecast page: which accounts are on pace to run out, and jobs to use up expiring room" width="900">
+</p>
+
 The **Forecast** page takes each account's limit windows and projects where they will be at the reset, with the time you would run out and a range around it. It learns your weekly rhythm from your past usage, recalibrates how many tokens a percent costs you every time a window finishes, and checks each forecast against what really happened. Ultron warns you (a toast, or a system notification when it is in the background) before a limit is likely to run out, and again when an account is back. **Run it now or wait** learns from your transcripts which project you run on which account and how big a run of it gets. Pick a project and it checks whether each account can finish a run on what it has left: **Good to go** means even a heavy run fits, **Tight** means a typical one does, and **Wait** says which reset makes room. Among the accounts that can finish it, one with weekly room about to expire is picked first, then your usual one. For something new, pick a job length (30 minutes to 4 hours) and it uses each account's usual pace. Before there is enough history to size a job, it goes by how much of each limit is already used, so an account with room still says it can run. Turn the warnings off under **Settings → General**. Chat on claude.ai counts toward limits but isn't stored locally, so the forecast sees it only as faster-than-expected use.
 
 **Continue on another account.** When an account is paused or heading past a limit, pick one of its recent sessions and an account with room. Ultron writes a short handoff note from that conversation and your changed files, then opens it in a terminal in the same folder. No model is called to write the note.
@@ -96,13 +102,17 @@ It also installs skills for every account's Claude Code and Codex: the built-in 
 
 Each agent's instruction file also gets a short note telling it to use `kiss` and `repo-structure` when it writes code. The **Health** tab on the Ultron page shows, for every account, whether the hub, the skills and that note are in place, when it last used the memory and a skill, and what failed this week.
 
+<p align="center">
+  <img src="docs/screenshots/health.png" alt="The Health tab: each account's hub, skills, instruction note and last use" width="900">
+</p>
+
 ## Install
 
 You need Windows and at least one of the [Claude](https://claude.ai/download) or [ChatGPT](https://chatgpt.com/download) desktop apps. Claude Code and Codex are optional, but usage, plans, models and the live map all come from them.
 
 ### Option 1: the installer
 
-1. Open [Releases](../../releases/latest) and download `Ultron-Setup-<version>.exe`.
+1. Go to [ultron.swymble.com](https://ultron.swymble.com) or [Releases](../../releases/latest) and download `Ultron-Setup-<version>.exe`.
 2. Run it. If Windows shows "Windows protected your PC", choose **More info → Run anyway** (the installer isn't signed).
 3. Ultron installs for your user only (no admin needed) and adds Desktop and Start Menu shortcuts.
 4. Open Ultron and follow setup.
@@ -215,11 +225,13 @@ Ultron registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml` (an
 Pushing a version tag makes GitHub Actions build the installer and publish the release, which is also what the in-app updater reads:
 
 ```powershell
-git tag v1.0.2
-git push origin v1.0.2
+git tag v1.0.4
+git push origin v1.0.4
 ```
 
 ## License
+
+Ultron is a [Swymble](https://swymble.com) project.
 
 Ultron is released under the [MIT License](LICENSE): do what you like with it, but it comes with no warranty.
 
