@@ -8,6 +8,7 @@ const path = require('path');
 const { buildProfile, forecastWindow, usedBetween } = require('../src/main/forecast/model');
 const { pendingAlerts } = require('../src/main/forecast/alerts');
 const { createForecast } = require('../src/main/forecast');
+const { availability } = require('../src/main/forecast/summary');
 const { HOUR, DAY } = require('./fixtures');
 
 const WEEK = 7 * DAY;
@@ -247,4 +248,27 @@ test('a day before room is lost, one alert says how much is left', () => {
   assert.strictEqual(pendingAlerts([account(expiring)], { a: 'Alpha' }, seen, NOW + HOUR).length, 0);
   assert.strictEqual(pendingAlerts([account({ ...expiring, resetsAt: NOW + 40 * HOUR })], {}, {}, NOW).length, 0, 'not yet');
   assert.ok(pendingAlerts([account(expiring, 'limited')], {}, {}, NOW).every(a => !a.title.includes('spare')), 'a paused account cannot use it');
+});
+
+test('availability ranks the account with room first and says why the others are not', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-forecast-'));
+  const end = weekStart + WEEK;
+  const t = weekStart + 3 * DAY;
+  const accounts = [{ id: 'busy', name: 'Busy' }, { id: 'free', name: 'Free' }, { id: 'chat', name: 'Chat' }, { id: 'tool', name: 'Tool' }];
+  const view = {
+    busy: { tier: 'paid', limits: { windows: [weekly(100, end)], checkedAt: t } },
+    free: { tier: 'paid', working: true, tokens: 2.5e6, activeMs: 3 * HOUR, limits: { windows: [weekly(20, end)], checkedAt: t } },
+    chat: { tier: 'free', limitsNote: 'Signed out' },
+    tool: { launchOnly: true },
+  };
+  const forecast = createForecast({ file: path.join(dir, 'forecast.json'), hourly: () => ({ busy: steady(t - 3 * WEEK, t, 1000), free: steady(t - 3 * WEEK, t, 1000) }), stretches: () => ({}) });
+  const result = availability(accounts, view, forecast.evaluate(accounts, view, t).accounts, t);
+  assert.deepStrictEqual(result.accounts.map(a => a.id), ['free', 'busy', 'chat']);
+  const [free, busy, chat] = result.accounts;
+  assert.match(free.head, /paid, working now\. For a 1-hour job it has room\./);
+  assert.deepStrictEqual([free.verdicts['0.5'], busy.verdicts['0.5'], chat.verdicts], ['go', 'paused', {}], 'the hub picks an account from these');
+  assert.ok(free.lines.some(l => /^weekly limit: 20% used, resets /.test(l)));
+  assert.ok(free.lines.includes('Last 24 h: 2.5M tokens, 3h active.'));
+  assert.match(busy.head, /is paused, back /);
+  assert.match(chat.head, /No usage-limit data \(Signed out\)/);
 });

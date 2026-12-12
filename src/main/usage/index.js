@@ -4,9 +4,10 @@ const { CLIS } = require('../../hub/cli');
 const { createScanner } = require('./scan');
 const { createHistory } = require('./history');
 const { buildContext, attribute } = require('./attribution');
-const { aggregate } = require('./aggregate');
+const { aggregate, prettyModel } = require('./aggregate');
 const { snapshotUsage } = require('./buckets');
 const { hourlyLoad, workStretches } = require('./load');
+const delegations = require('../../hub/delegations');
 
 const WORKING_MS = 60 * 1000;
 // A turn that hasn't ended is still working through long tool calls, unless it went quiet this long.
@@ -28,6 +29,16 @@ function linkCallers(sessions) {
       : s.entrypoint === 'codex_exec' && s.started >= c.t - CLOCK_SLACK_MS && s.started - c.t <= RUN_START_MS));
     return { ...s, caller: call?.id || null };
   });
+}
+
+// Gives each session another session started, through the desktop app, the id of the session that started it.
+// The parent's transcript names the child's desktop id; the desktop record says which transcript that is.
+function linkSpawned(sessions, transcriptsOf) {
+  const parentOf = new Map();
+  for (const s of sessions) {
+    for (const localId of s.spawned) for (const id of transcriptsOf.get(localId) || []) parentOf.set(id, s.id);
+  }
+  return sessions.map(({ spawned, ...s }) => ({ ...s, spawnedBy: parentOf.get(s.id) || null }));
 }
 
 // Shared homes hold every account's sessions; an account with its own CLI home owns everything in it.
@@ -82,7 +93,8 @@ function createUsage(cacheFile) {
   function sessions(accounts, within = ACTIVE_MS) {
     if (!ctx) return [];
     const now = Date.now();
-    return linkCallers(Object.entries(scanner.records()).flatMap(([file, rec]) => {
+    const jobs = new Map(delegations.list().filter(d => d.sessionId).map(d => [d.sessionId, d.id]));
+    return linkSpawned(linkCallers(Object.entries(scanner.records()).flatMap(([file, rec]) => {
       const last = rec.blocks[rec.blocks.length - 1];
       const lastActivity = last ? last[0] + last[1] : 0;
       if (now - lastActivity > within) return [];
@@ -92,9 +104,32 @@ function createUsage(cacheFile) {
         id: path.basename(file).replace(/\.jsonl(\.zst)?$/, ''), sessionId: rec.sessionId, entrypoint: rec.entrypoint, parent: sub > 0 ? parts[sub - 1] : null, file,
         provider: rec.provider, account: attribute(file, rec, ctx, accounts), cwd: rec.cwd, started: rec.blocks[0]?.[0] || 0, lastActivity,
         working: now - lastActivity < (rec.ended ? WORKING_MS : MID_TURN_MS),
-        title: rec.title, model: rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model, acts: rec.acts, codexCalls: rec.codexCalls,
+        title: rec.title, model: rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model, acts: rec.acts, codexCalls: rec.codexCalls, spawned: rec.spawned, delegation: jobs.get(rec.sessionId) || null,
       }];
-    }));
+    })), ctx.transcriptsOf);
+  }
+
+  // Tokens each of these sessions has used, by session id.
+  function tokensOf(ids) {
+    const wanted = new Set(ids);
+    const used = {};
+    for (const rec of Object.values(scanner.records())) {
+      if (!wanted.has(rec.sessionId)) continue;
+      const seen = new Set();
+      used[rec.sessionId] = rec.msgs.reduce((sum, m) => (seen.has(m[6]) ? sum : (seen.add(m[6]), sum + m[2] + m[3] + m[4] + m[5])), 0);
+    }
+    return used;
+  }
+
+  // The model (and, where the transcript says, effort) each of these sessions last ran with, by session id.
+  function ranWith(ids) {
+    const wanted = new Set(ids);
+    const ran = {};
+    for (const rec of Object.values(scanner.records())) {
+      const model = rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model;
+      if (wanted.has(rec.sessionId) && model) ran[rec.sessionId] = { model: prettyModel(model), effort: rec.effort || '' };
+    }
+    return ran;
   }
 
   // The latest plan limit each account ran into, unless it has had a reply since.
@@ -123,7 +158,7 @@ function createUsage(cacheFile) {
     return used;
   }
 
-  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, limitHits, skillUse, ready: () => Boolean(ctx) };
+  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, tokensOf, ranWith, limitHits, skillUse, ready: () => Boolean(ctx) };
 }
 
-module.exports = { createUsage, linkCallers };
+module.exports = { createUsage, linkCallers, linkSpawned };

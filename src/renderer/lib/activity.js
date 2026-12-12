@@ -13,7 +13,7 @@ const KINDS = [
 ];
 const HUB_VERBS = {
   context: 'Reading context', recall: 'Recalling', remember: 'Remembering', update: 'Updating memory', forget: 'Archiving a note',
-  send_message: 'Messaging', check_inbox: 'Checking inbox', crew: 'Checking the crew',
+  send_message: 'Messaging', check_inbox: 'Checking inbox', crew: 'Checking the crew', delegate: 'Delegating', delegation: 'Checking a delegation', delegation_reply: 'Following up', delegation_answer: 'Answering a delegate', delegation_control: 'Controlling a delegation', ask: 'Asking a question', availability: 'Checking usage',
 };
 
 const shortName = tool => tool.split('__').pop();

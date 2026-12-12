@@ -259,7 +259,7 @@ export function installUi() {
   });
   // Controls rendered after boot get their thumb as soon as they reach the page.
   new MutationObserver(records => {
-    for (const r of records) for (const node of r.addedNodes) if (node.nodeType === 1 && (node.matches('.seg') || node.querySelector('.seg'))) { placeThumbs(node.parentElement); return; }
+    for (const r of records) for (const node of r.addedNodes) if (node.nodeType === 1 && node.isConnected && (node.matches('.seg') || node.querySelector('.seg'))) { placeThumbs(node.parentElement); return; }
   }).observe(document.body, { childList: true, subtree: true });
 }
 

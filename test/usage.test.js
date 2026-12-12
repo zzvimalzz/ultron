@@ -8,7 +8,7 @@ const { emptyRecord, readLines } = require('../src/main/usage/parsers');
 const { createScanner } = require('../src/main/usage/scan');
 const { createHistory } = require('../src/main/usage/history');
 const { aggregate, prettyModel } = require('../src/main/usage/aggregate');
-const { linkCallers } = require('../src/main/usage');
+const { linkCallers, linkSpawned } = require('../src/main/usage');
 const { claudeTurn, codexRollout, jsonl, writeFixtureHome, HOUR, DAY } = require('./fixtures');
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-test-'));
@@ -78,6 +78,26 @@ test('a claude command that runs or resumes codex is linked to that codex sessio
     codex('typed', t + 4000, 'codex_cli_rs'),
   ]);
   assert.deepEqual(linked.map(s => s.caller), [undefined, 'claude', 'claude', null, null]);
+});
+
+test('a session another one started is linked through the desktop session record', () => {
+  const t = Date.parse('2026-01-05T10:00:00Z');
+  const local = `local_${'a'.repeat(8)}-0000-0000-0000-${'b'.repeat(12)}`;
+  const reply = text => ({ type: 'user', timestamp: new Date(t).toISOString(), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: [{ type: 'text', text }] }] } });
+  const rec = readLines(emptyRecord(), 'claude', jsonl([
+    reply(`Started session "Build the thing" (session_id: ${local}, name: build). It runs on its own.`),
+    reply(`Started session "Build the thing" (session_id: ${local}, name: build). It runs on its own.`),
+    reply('Proposed "Later" (task_id: task_1). The user sees a card.'),
+  ]));
+  assert.deepEqual(rec.spawned, [local]);
+
+  const linked = linkSpawned([
+    { id: 'parent', spawned: rec.spawned },
+    { id: 'child', spawned: [] },
+    { id: 'other', spawned: [] },
+  ], new Map([[local, ['child-old', 'child']]]));
+  assert.deepEqual(linked.map(s => s.spawnedBy), [null, 'parent', null]);
+  assert.ok(linked.every(s => !('spawned' in s)));
 });
 
 test('codex: tool calls inside exec, patches and task completion become actions', () => {

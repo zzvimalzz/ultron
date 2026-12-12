@@ -8,12 +8,13 @@ const { resolveDataDir, isRunning, profileReady, lastActivityAt } = require('./p
 const { installs, availableTargets, openAccount, openSession, signIn, isLaunchOnly } = require('./targets');
 const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
-const { signedIn } = require('../hub/cli');
+const { CLIS, signedIn } = require('../hub/cli');
 const { createUsage } = require('./usage');
 const { SERVER, agentHomes, connectAgents, disconnectAgents, saveSkill, removeSkill } = require('./agents');
 const skills = require('./skills');
 const crew = require('./crew');
 const { createDetection } = require('./detect');
+const { createCliVersions } = require('./cliversion');
 const { limitsView, limitsNote } = require('./limits');
 const memory = require('../hub/memory');
 const { LOG_DIR, log, timed } = require('../hub/log');
@@ -22,6 +23,7 @@ const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 const { createForecast } = require('./forecast');
 const { createHandoff } = require('./handoff');
+const { createDelegate } = require('./delegate');
 const { health } = require('./health');
 const { FOLDER_MS, isFolder, startFolders } = require('./folders');
 
@@ -32,7 +34,7 @@ const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) 
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
 // Reads repeat on every refresh, so they are only logged when they fail; these are logged every time.
-const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job',
+const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:merge', 'delegations:discard', 'delegations:open',
   'memory:setDir', 'memory:confirm', 'memory:reject', 'memory:keep', 'memory:drop', 'skills:save', 'skills:remove', 'sync:save', 'sync:forget', 'setup:run', 'update:install']);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
 
@@ -64,10 +66,12 @@ let quitting = false;
 let store;
 let usage;
 let detection;
+let cliVersions;
 let curator;
 let updater;
 let sync;
 let forecast;
+let delegate;
 const notifications = new Set();
 
 const vaultDir = () => store.get().memory.dir || MEMORY_DIR;
@@ -150,18 +154,18 @@ async function overview() {
       limits, limitsNote: limits ? '' : limitsNote(authed ? detection.stateOf(a.id) : 'signed-out', reported),
       running, working, lastOpened, signedIn: authed, launchOnly: isLaunchOnly(a.provider), tokens: used?.total, activeMs: used?.activeMs,
       plan: answered ? a.planAnswer : detection.planOf(a), tier: crew.effectiveTier(a, detected), eligible: crew.eligible(a, detected),
-      answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a),
+      answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a), cli: cliVersions.of(a.provider),
     }];
   }));
 }
 
-// In the app a toast is enough; otherwise a system notification that opens the Forecast page.
-function announce(alerts) {
+// In the app a toast is enough; otherwise a system notification that opens a page (Forecast unless told otherwise).
+function announce(alerts, page = 'forecast') {
   for (const { title, body } of alerts) {
     if (win?.isFocused()) { win.webContents.send('toast', `${title}. ${body}`); continue; }
     const note = new Notification({ title, body });
     notifications.add(note);
-    note.on('click', () => { showWindow(); win.webContents.send('navigate', 'forecast'); });
+    note.on('click', () => { showWindow(); win.webContents.send('navigate', page); });
     note.on('close', () => notifications.delete(note));
     note.show();
   }
@@ -194,12 +198,15 @@ function startLiveUpdates() {
     lastHomes = homes;
     const changed = await usage.refresh(accounts);
     const view = await overview();
-    crew.publish(store.get(), view, usage.sessions(accounts));
-    if (store.get().limitAlerts !== false && usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
+    crew.publish(store.get(), view, usage.sessions(accounts), detection.modelsOf);
+    if (usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
       lastAlertCheck = Date.now();
-      try { announce(forecast.alerts(accounts, view)); } catch (err) { log('forecast.alerts', { ok: false }, err); }
+      try {
+        crew.publishAvailability(accounts, view, forecast.evaluate(accounts, view).accounts);
+        if (store.get().limitAlerts !== false) announce(forecast.alerts(accounts, view));
+      } catch (err) { log('forecast.alerts', { ok: false }, err); }
     }
-    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}`).join()}|${crew.eventsSize()}`;
+    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}${o.cli?.installed}${o.cli?.outdated}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
     lastStatus = status;
   };
@@ -253,6 +260,18 @@ function registerIpc() {
     return used;
   });
   handle('live:map', () => crew.liveMap(store.get(), usage.sessions(usageAccounts())));
+  handle('delegations:list', () => delegate.view());
+  for (const action of ['stop', 'pause', 'resume', 'merge', 'discard']) handle(`delegations:${action}`, (_e, id) => delegate[action](id));
+  for (const action of ['answer', 'approve']) handle(`delegations:${action}`, (_e, id, value) => delegate[action](id, value));
+  handle('delegations:image', (_e, file) => delegate.image(file));
+  // A job's account opened where its session runs: the asker's or the delegate's. Null when it is still running in a terminal window.
+  handle('delegations:open', (_e, id, side) => {
+    const job = delegate.view().find(r => r.id === id);
+    if (!job) throw new Error('That job is gone');
+    const session = usage.sessions(usageAccounts(), Infinity).find(s => (side === 'from' ? s.id === job.askerSession : s.sessionId === job.sessionId));
+    if (!session) throw new Error("That session isn't on this PC any more");
+    return openSession(session, accountOf(side === 'from' ? job.from.agent : job.to), store.get().accounts);
+  });
   handle('health:get', () => health(store.get().accounts, usage.skillUse(usageAccounts())));
   handle('sessions:open', (_e, id) => {
     const session = usage.sessions(usageAccounts()).find(s => s.id === id);
@@ -319,6 +338,7 @@ app.whenReady().then(async () => {
       decrypt: bytes => safeStorage.decryptString(bytes),
     },
   });
+  cliVersions = createCliVersions({ providers: () => [...new Set(store.get().accounts.map(a => a.provider).filter(p => CLIS[p]))], onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
   detection = createDetection({ store, version: app.getVersion(), onReset: account => win?.webContents.send('toast', `${account.name}: model reset to default`), onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
   nativeTheme.themeSource = store.get().theme || 'system';
   nativeTheme.on('updated', applyTheme);
@@ -329,11 +349,22 @@ app.whenReady().then(async () => {
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
   });
   curator.start();
+  delegate = createDelegate({
+    accounts: () => store.get().accounts,
+    sessionsOf: () => usage.sessions(usageAccounts()),
+    tokensOf: ids => usage.tokensOf(ids),
+    ranWith: ids => usage.ranWith(ids),
+    onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
+    notify: (title, body) => announce([{ title, body }], 'delegation'),
+    isAllowed: r => (store.get().delegateAllow || []).includes(`${r.from.agent}:${r.kind}`),
+    remember: r => store.update({ delegateAllow: [...(store.get().delegateAllow || []), `${r.from.agent}:${r.kind}`] }),
+  });
+  delegate.start();
   sync.start();
   updater = createUpdater({ onChange: status => { if (win && !win.isDestroyed()) win.webContents.send('update', status); } });
   registerIpc();
   createWindow();
   createTray();
-  win.once('ready-to-show', () => { detection.start(); updater.start(); });
+  win.once('ready-to-show', () => { detection.start(); cliVersions.start(); updater.start(); });
   startLiveUpdates();
 });

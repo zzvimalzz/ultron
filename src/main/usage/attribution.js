@@ -2,6 +2,7 @@
 const fsp = require('fs').promises;
 const path = require('path');
 const { walkFiles } = require('./walk');
+const delegations = require('../../hub/delegations');
 
 async function readJson(file) {
   try { return JSON.parse(await fsp.readFile(file, 'utf8')); } catch { return null; }
@@ -10,6 +11,8 @@ async function readJson(file) {
 // Claude Desktop records which CLI session ids each Code-tab session used, per profile.
 async function buildContext(accounts) {
   const sessionOwner = new Map();
+  // Desktop session id (local_…) -> the CLI transcript ids it has used.
+  const transcriptsOf = new Map();
   const firstLaunch = {};
   for (const a of accounts.filter(x => x.provider === 'claude' && x.realDataDir)) {
     const cfg = await readJson(path.join(a.realDataDir, 'config.json'));
@@ -18,9 +21,12 @@ async function buildContext(accounts) {
       const s = await readJson(f);
       if (!s) continue;
       for (const id of [s.cliSessionId, s.lastAssistantCliSessionId]) if (id) sessionOwner.set(id, a.id);
+      if (s.sessionId) transcriptsOf.set(s.sessionId, [s.cliSessionId, s.lastAssistantCliSessionId, ...(s.priorCliSessionIds || [])]);
     }
   }
-  return { sessionOwner, firstLaunch };
+  // A job another account asked for runs in the folder of whoever asked, so the record is what says who ran it.
+  for (const d of delegations.list()) if (d.sessionId) sessionOwner.set(d.sessionId, d.to);
+  return { sessionOwner, transcriptsOf, firstLaunch };
 }
 
 const norm = p => (p || '').toLowerCase().replace(/\//g, '\\');

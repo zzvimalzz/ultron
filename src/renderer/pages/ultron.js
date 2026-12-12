@@ -55,7 +55,7 @@ function sessionNode(s, parent) {
   const sub = Boolean(s.parent);
   const r = sub ? 11 : 16;
   return {
-    id: `s:${s.id}`, r, near: parent, pull: 0.6, cls: `session ${s.working ? 'working' : 'idle'} ${sub ? 'subagent' : ''}`,
+    id: `s:${s.id}`, r, near: parent, pull: 0.6, cls: `session ${s.working ? 'working' : 'idle'} ${sub ? 'subagent' : ''} ${s.delegated ? `delegated ${s.delegated}` : ''}`,
     style: `--account:${colorHex(accountFor(s.agent).color)}`, tip: esc(sub ? s.label : `${s.title || s.label} · click to open where it runs`),
     body: disc(r, sub ? ICONS.branch : ICONS.chat, sub ? 11 : 15) + label(r + 14, sub ? s.label : s.title || s.label, 'sm'),
   };
@@ -116,11 +116,13 @@ function buildGraph() {
     actions.set(`a:${account.id}`, () => launch(account.id));
   }
   for (const s of sessions) {
-    const parent = s.parent ? `s:${s.parent}` : `a:${s.agent}`;
     if (s.parent && !sessions.some(p => p.id === s.parent)) continue;
+    // A session another one started hangs off that one, while it is still on the map.
+    const starter = sessions.some(p => p.id === s.spawnedBy) ? s.spawnedBy : null;
+    const parent = s.parent ? `s:${s.parent}` : starter ? `s:${starter}` : `a:${s.agent}`;
     const style = `--account:${colorHex(accountFor(s.agent).color)}`;
     nodes.push(sessionNode(s, parent));
-    links.push({ a: parent, b: `s:${s.id}`, cls: `owner ${s.working ? 'live' : ''}`, style, len: s.parent ? 80 : 135 });
+    links.push({ a: parent, b: `s:${s.id}`, cls: `${starter ? 'spawn' : 'owner'} ${s.working ? 'live' : ''}`, style, len: s.parent ? 80 : starter ? 110 : 135 });
     actions.set(`s:${s.id}`, () => openSession(s.parent || s.id));
     if (!s.parent && s.cwd) {
       const key = folderKey(s.cwd);
@@ -144,6 +146,11 @@ function buildGraph() {
   for (const s of sessions.filter(x => x.caller)) {
     const caller = shown.has(s.caller) ? s.caller : data.sessions.find(x => x.id === s.caller)?.parent;
     if (shown.has(caller)) links.push({ a: `s:${caller}`, b: `s:${s.id}`, cls: `talk ${s.working ? 'live' : ''}`, len: 150 });
+  }
+  // A job one account gave another: from the session that asked, else from its account.
+  for (const d of data.delegations.filter(x => shown.has(x.to))) {
+    const asker = shown.has(d.from) ? `s:${d.from}` : accountById(d.fromAgent) ? `a:${d.fromAgent}` : null;
+    if (asker) links.push({ a: asker, b: `s:${d.to}`, cls: `delegate ${d.state} ${d.state === 'working' ? 'live' : ''}`, len: 150 });
   }
   for (const { cwd, ids, near } of folders.values()) {
     nodes.push(folderNode(cwd, ids, near));
@@ -174,11 +181,13 @@ function liveCard(s) {
   const account = accountFor(s.agent);
   const [now, ...trail] = actsOf(s);
   const subagents = data.sessions.filter(x => x.parent === s.id && x.working);
+  const starter = data.sessions.find(x => x.id === s.spawnedBy);
   return `<div class="live-card ${s.working ? 'working' : ''}" style="--account:${colorHex(account.color)}" data-session="${esc(s.id)}" data-flip="live-${esc(s.id)}">`
     + `<div class="lc-head"><span class="mini">${mascotSVG(account, 22)}</span><div class="lc-who"><b>${esc(account.name)}</b><span>${esc(s.title || s.label)}</span></div>`
     + `<span class="lc-state">${s.working ? '<i></i>Working' : esc(`Idle ${fmt.since(s.lastActivity)}`)}</span></div>`
     + `<div class="lc-meta"><button class="lc-chip" data-open-folder="${esc(s.cwd || '')}" data-tip="${tip(s.cwd || 'Unknown folder')}">${ICONS.folder}<span>${esc(folderName(s.cwd))}</span></button>`
-    + `${s.model ? `<span class="lc-chip">${ICONS.model}<span>${esc(s.model)}</span></span>` : ''}</div>`
+    + `${s.model ? `<span class="lc-chip">${ICONS.model}<span>${esc(s.model)}</span></span>` : ''}`
+    + `${starter ? `<span class="lc-chip" data-tip="${tip('Started by another session')}">${ICONS.branch}<span>${esc(starter.title || starter.label)}</span></span>` : ''}</div>`
     + `${now ? `<div class="lc-now">${actRow(now, s.id)}</div>` : ''}`
     + `${trail.length ? `<div class="lc-trail">${trail.slice(0, TRAIL).map(a => actRow(a, s.id)).join('')}</div>` : ''}`
     + `${subagents.length ? `<div class="lc-subs">${subagents.map(x => `<span class="lc-sub"><i></i>${esc(x.label)}</span>`).join('')}</div>` : ''}</div>`;

@@ -1,0 +1,493 @@
+'use strict';
+// A delegation is a JSON record: the hub creates and answers about it, Ultron's runner starts the other account's CLI.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const test = require('node:test');
+const assert = require('node:assert');
+const { spawn, execFileSync } = require('child_process');
+
+// Set before anything reads the home folder: the records and the credentials check live under it.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-delegation-'));
+process.env.USERPROFILE = home;
+process.env.HOME = home;
+const store = require('../src/hub/delegations');
+const { createDelegate } = require('../src/main/delegate');
+
+const SERVER = path.join(__dirname, '..', 'src', 'hub', 'server.js');
+const project = path.join(home, 'project');
+fs.mkdirSync(project, { recursive: true });
+fs.mkdirSync(path.join(home, '.ultron'), { recursive: true });
+test.after(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
+
+function hub(account, env = {}) {
+  const child = spawn(process.execPath, [SERVER, 'claude', account], { cwd: project, env: { ...process.env, CLAUDE_CODE_ACCOUNT_UUID: '', CLAUDE_CONFIG_DIR: '', ...env } });
+  const pending = new Map();
+  let buffer = '';
+  let id = 0;
+  child.stdout.on('data', chunk => {
+    buffer += chunk;
+    for (let nl = buffer.indexOf('\n'); nl >= 0; nl = buffer.indexOf('\n')) {
+      const msg = JSON.parse(buffer.slice(0, nl));
+      buffer = buffer.slice(nl + 1);
+      pending.get(msg.id)(msg);
+    }
+  });
+  const call = (method, params) => new Promise(resolve => {
+    pending.set(++id, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+  return {
+    tool: async (name, args = {}) => (await call('tools/call', { name, arguments: args })).result,
+    tools: async () => (await call('tools/list', {})).result.tools.map(t => t.name),
+    stop: () => child.kill(),
+  };
+}
+
+const text = reply => reply.content[0].text;
+const THREAD = [8, 4, 4, 4, 12].map(n => '1'.repeat(n)).join('-');
+const models = [
+  { id: '', efforts: ['low', 'high'] },
+  { id: 'claude-haiku-x', efforts: [] },
+  { id: 'claude-opus-x', efforts: ['low', 'medium', 'high'] },
+];
+
+test('the hub gives a read-only job to another account with the right model, and refuses what cannot run', async () => {
+  const agent = (id, name, tier, extra = {}) => ({ id, name, provider: 'claude', tier, model: '', effort: '', status: 'idle', models, ...extra });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1', 'paid'), agent('c2', 'Claude 2', 'paid', { effort: 'high' }), agent('c3', 'Claude 3', 'free')] }));
+  const caller = hub('c1');
+  try {
+    assert.match(text(await caller.tool('crew')), /Claude 2: paid.*\n {4}models \(effort levels\): claude-haiku-x, claude-opus-x \(low\/medium\/high\)/);
+
+    const started = text(await caller.tool('delegate', { to: 'claude 2', kind: 'explorer', task: 'Map the parser folder', folder: project }));
+    assert.match(started, /Started d-[0-9a-f]{6}: Explorer by Claude 2 \(claude-haiku-x\)/);
+    const [record] = store.list();
+    assert.deepStrictEqual([record.to, record.kind, record.model, record.effort, record.state, record.folder, record.from.agent], ['c2', 'explorer', 'claude-haiku-x', '', 'queued', project, 'c1']);
+
+    await caller.tool('delegate', { to: 'Claude 2', kind: 'review', task: 'Check the diff', model: 'claude-opus-x', effort: 'medium' });
+    const review = store.list().find(r => r.kind === 'review');
+    assert.deepStrictEqual([review.model, review.effort], ['claude-opus-x', 'medium']);
+    await caller.tool('delegate', { to: 'Claude 2', kind: 'plan', task: 'Plan the change' });
+    assert.deepStrictEqual(store.list().filter(r => r.kind === 'plan').map(r => [r.model, r.effort]), [['', 'high']], "the account's own effort stands when the kind has no better one");
+
+    const refused = async args => { const reply = await caller.tool('delegate', { kind: 'review', task: 'x', ...args }); assert.ok(reply.isError); return text(reply); };
+    assert.match(await refused({ to: 'Claude 2', model: 'gpt-x' }), /no model "gpt-x". It has: claude-haiku-x, claude-opus-x/);
+    assert.match(await refused({ to: 'Claude 2', model: 'claude-opus-x', effort: 'max' }), /low, medium, high/);
+    assert.match(await refused({ to: 'Claude 3' }), /free plan/);
+    assert.match(await refused({ to: 'Nobody' }), /No agent called/);
+    assert.match(await refused({ to: 'Claude 2', kind: 'paint' }), /Unknown kind/);
+    assert.match(await refused({ to: 'Claude 2', folder: path.join(home, 'missing') }), /isn't a folder/);
+    assert.match(await refused({ to: 'Claude 2', task: 'password: hunter2' }), /secret|looks like/i);
+    assert.strictEqual(store.list().length, 3);
+  } finally { caller.stop(); }
+});
+
+test('an answer, a follow-up and a stop travel through the record', async () => {
+  const caller = hub('c1');
+  try {
+    const [job] = store.list().filter(r => r.kind === 'explorer');
+    assert.match(text(await caller.tool('delegation', { id: job.id })), /Still running/);
+    assert.ok((await caller.tool('delegation_reply', { id: job.id, text: 'More?' })).isError, 'only a finished job takes a follow-up');
+    assert.ok((await caller.tool('delegation', { id: '../crew' })).isError, 'an id is never a path');
+
+    store.update(job.id, () => ({ state: 'done', sessionId: 'abc', result: 'Found it.', endedAt: Date.now() }));
+    assert.match(text(await caller.tool('crew')), /Delegation d-[0-9a-f]{6} \(Explorer\) is done/, 'a finished job is mentioned on the next call');
+    assert.doesNotMatch(text(await caller.tool('crew')), /Delegation d-/, 'and only once');
+    assert.match(text(await caller.tool('delegation', { id: job.id, wait: true })), /Explorer by Claude 2 .* · done\n\nFound it\./);
+
+    await caller.tool('delegation_reply', { id: job.id, text: 'And the tests?' });
+    const after = store.get(job.id);
+    assert.deepStrictEqual([after.state, after.thread.at(-1).type, after.thread.at(-1).text], ['queued', 'reply', 'And the tests?']);
+    assert.match(store.followUpOf(after, 'Claude 1'), /followed up:\n\nAnd the tests\?/);
+
+    store.update(job.id, () => ({ state: 'working' }));
+    assert.match(text(await caller.tool('delegation_control', { id: job.id, action: 'pause' })), /Pausing/);
+    assert.strictEqual(store.get(job.id).hold, true);
+    assert.ok((await caller.tool('delegation_control', { id: job.id, action: 'resume' })).isError, 'only a paused job resumes');
+    store.update(job.id, () => ({ state: 'held' }));
+    await caller.tool('delegation_control', { id: job.id, action: 'resume' });
+    assert.deepStrictEqual([store.get(job.id).state, store.get(job.id).hold, store.get(job.id).thread.at(-1).type], ['queued', false, 'reply']);
+    await caller.tool('delegation_control', { id: job.id, action: 'stop' });
+    assert.strictEqual(store.get(job.id).stop, true);
+    assert.ok((await caller.tool('delegation_control', { id: job.id, action: 'dance' })).isError);
+  } finally { caller.stop(); }
+});
+
+test('a delegate asks the one who gave the job, or the user, and waits for the answer', async () => {
+  const caller = hub('c1');
+  const record = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Check the diff', folder: project });
+  const delegate = hub('c2', { ULTRON_DELEGATION: record.id });
+  const asking = async () => { await until(() => store.get(record.id).state === 'waiting'); };
+  try {
+    assert.deepStrictEqual(await delegate.tools(), ['ask'], 'a delegate sees nothing of the hub but ask');
+
+    const first = delegate.tool('ask', { question: 'Which parser?', options: ['old', 'new'], audience: 'delegator' });
+    await asking();
+    assert.match(text(await caller.tool('delegation', { id: record.id, wait: true })), /asks: "Which parser\?" \(options: old \/ new\)/);
+    await caller.tool('delegation_answer', { id: record.id, text: 'the new one' });
+    assert.strictEqual(text(await first), 'the new one');
+    assert.strictEqual(store.get(record.id).state, 'working');
+
+    const second = delegate.tool('ask', { question: 'Delete the cache?', audience: 'user' });
+    await asking();
+    assert.ok((await caller.tool('delegation_answer', { id: record.id, text: 'yes' })).isError, "the asker can't answer for the user");
+    store.answer(record.id, 'user', 'No');
+    assert.strictEqual(text(await second), 'No');
+
+    const third = delegate.tool('ask', { question: 'Which key?', audience: 'delegator' });
+    await asking();
+    assert.match(text(await caller.tool('crew')), /asks: "Which key\?".*delegation_answer/s, 'the next hub call mentions it');
+    assert.doesNotMatch(text(await caller.tool('crew')), /Which key/, 'only once');
+    await caller.tool('delegation_answer', { id: record.id, ask_user: true });
+    assert.strictEqual(store.get(record.id).question.for, 'user');
+    store.answer(record.id, 'user', 'k1');
+    assert.strictEqual(text(await third), 'k1');
+    assert.deepStrictEqual(store.get(record.id).thread.filter(m => m.type === 'answer').map(m => m.from), ['caller', 'user', 'user']);
+  } finally { delegate.stop(); caller.stop(); }
+});
+
+test('a brief holds the task and the rules, never the caller\'s conversation', () => {
+  const record = { kind: 'review', folder: 'C:\\work\\app', thread: [{ type: 'brief', text: 'Check src/a.js' }] };
+  const brief = store.briefOf(record, 'Claude 1');
+  assert.match(brief, /Claude 1 asked you for this. You are read-only/);
+  assert.match(brief, /Folder: C:\\work\\app/);
+  assert.match(brief, /Task:\nCheck src\/a\.js/);
+  assert.match(brief, /at most 300 words/);
+});
+
+test('the live map ties a delegation to the session that asked and the session that ran it', () => {
+  const { liveMap } = require('../src/main/crew');
+  const record = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Check the diff', folder: project });
+  const session = (id, account, extra = {}) => ({ id, account, provider: 'claude', cwd: project, started: 0, lastActivity: Date.now(), working: true, acts: [], title: `session ${id}`, ...extra });
+  const map = liveMap({ accounts: [], memory: { dir: home } }, [session('asker', 'c1'), session('older', 'c1', { lastActivity: Date.now() - 5000 }), session('runner', 'c2', { delegation: record.id })]);
+  assert.deepStrictEqual(map.delegations.find(d => d.id === record.id), { id: record.id, kind: 'review', state: 'queued', fromAgent: 'c1', from: 'asker', toAgent: 'c2', to: 'runner' });
+  const runner = map.sessions.find(s => s.id === 'runner');
+  assert.deepStrictEqual([runner.title, runner.delegated, map.sessions.find(s => s.id === 'asker').delegated], ['Review: Check the diff', 'queued', '']);
+});
+
+test('with no account named, the hub picks the one with room for the job; a named one is used as asked', async () => {
+  const agent = (id, name, provider = 'claude', tier = 'paid') => ({ id, name, provider, tier, model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1'), agent('c2', 'Claude 2'), agent('c3', 'Claude 3'), agent('c4', 'Claude 4', 'claude', 'free'), agent('g1', 'ChatGPT', 'chatgpt')] }));
+  const publish = (rows, age = 0) => fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({
+    updatedAt: Date.now() - age, accounts: Object.entries(rows).map(([id, verdict]) => ({ id, name: id, head: `${id} head`, lines: [], verdicts: { 0.5: verdict, 1: verdict, 2: verdict, 4: verdict } })),
+  }));
+  const caller = hub('c1');
+  const start = async args => text(await caller.tool('delegate', { kind: 'review', task: 'Check it', ...args }));
+  const lastTo = () => store.list().sort((a, b) => b.createdAt - a.createdAt)[0].to;
+  try {
+    publish({ c1: 'go', c2: 'wait', c3: 'go', c4: 'go', g1: 'tight' });
+    assert.match(await start({}), /Picked Claude 3: it has room for a 0\.5 h job/, 'not the asker, not a full account, not a free plan');
+    assert.strictEqual(lastTo(), 'c3');
+    publish({ c1: 'go', c2: 'wait', c3: 'paused', g1: 'tight' });
+    assert.match(await start({ to: 'auto' }), /Picked ChatGPT: it has the most room, though little/);
+    publish({ c1: 'go', c2: 'wait', c3: 'paused', g1: 'paused' });
+    const none = await caller.tool('delegate', { kind: 'review', task: 'Check it' });
+    assert.ok(none.isError);
+    assert.match(text(none), /No account has room for a 0\.5 h job right now: Claude 2 should wait for its limit to reset, Claude 3 is paused, ChatGPT is paused/);
+    publish({ c2: 'go', g1: 'go' });
+    assert.match(await start({ kind: 'generate' }), /Picked ChatGPT/, 'only ChatGPT makes images, whatever the ranking');
+    publish({ c3: 'go' }, 20 * 60 * 1000);
+    assert.match(await start({}), /Picked Claude 2: no usage figures are available/, 'old figures mean Ultron is closed, so the order of the crew stands');
+
+    publish({ c2: 'wait', c3: 'go' });
+    const named = await start({ to: 'Claude 2' });
+    assert.strictEqual(lastTo(), 'c2');
+    assert.match(named, /Started d-/);
+    assert.match(named, /Claude 2 is short of room for it: c2 head/, 'what the user asked for is done, with a word of warning');
+    assert.doesNotMatch(named, /Picked/);
+  } finally { caller.stop(); }
+});
+
+// A stand-in CLI that records its arguments and answers like the real one, so the runner is tested without a model.
+function fakeCli(dir, name, body) {
+  fs.writeFileSync(path.join(dir, `${name}.cmd`), `@echo off\r\n${body}`);
+}
+
+async function until(check, ms = 15000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const value = check();
+    if (value) return value;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Timed out waiting');
+}
+
+const runnable = process.platform === 'win32' ? test : test.skip;
+
+runnable('the runner starts the account\'s own CLI read-only, keeps its session and resumes it for a follow-up', async () => {
+  const bin = path.join(home, 'bin');
+  const claudeHome = path.join(home, 'claude-home');
+  const codexHome = path.join(home, 'codex-home');
+  for (const dir of [bin, claudeHome, codexHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  fs.writeFileSync(path.join(codexHome, 'auth.json'), '{}');
+  fakeCli(bin, 'claude', 'echo %* > "%~dp0claude-args.txt"\r\nmore > nul\r\nif exist "%~dp0slow" ping -n 30 127.0.0.1 > nul\r\necho {"result":"Mapped it.","is_error":false}\r\n');
+  // Codex's arguments carry quotes a batch file can't take apart, so its stand-in is a Node script.
+  fs.writeFileSync(path.join(bin, 'codex.js'), `const fs = require('fs'), path = require('path');
+const args = process.argv.slice(2);
+fs.writeFileSync(path.join(__dirname, 'codex-args.txt'), args.join(' '));
+process.stdin.resume();
+process.stdin.on('end', () => {
+  fs.writeFileSync(args[args.indexOf('-o') + 1], 'Reviewed it.');
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: '${THREAD}' }));
+});`);
+  fakeCli(bin, 'codex', `"${process.execPath}" "%~dp0codex.js" %*\r\n`);
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+
+  const accounts = [
+    { id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome },
+    { id: 'g1', name: 'ChatGPT', provider: 'chatgpt', cliHome: codexHome },
+  ];
+  const used = { asker: 100 };
+  const questions = [];
+  const runner = createDelegate({
+    accounts: () => accounts, onChange: () => {}, notify: (title) => questions.push(title),
+    sessionsOf: () => [{ id: 'asker', account: 'c1', cwd: project, started: 0, lastActivity: Date.now() }],
+    tokensOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? 1234])),
+    ranWith: ids => Object.fromEntries(ids.filter(id => id !== 'asker').map(id => [id, { model: 'Opus 9', effort: 'xhigh' }])),
+  });
+  const ask = (to, kind, extra = {}) => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to, kind, task: 'Look at the parser', folder: project, model: '', effort: '', ...extra });
+  const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
+
+  const first = ask('c1', 'review', { model: 'claude-opus-x', effort: 'high' });
+  runner.tick();
+  const done = await finished(first.id);
+  assert.deepStrictEqual([done.state, done.result, done.thread.at(-1).type], ['done', 'Mapped it.', 'result']);
+  const shown = runner.view().find(r => r.id === first.id);
+  assert.deepStrictEqual([shown.model, shown.effort, shown.askerModel], ['Opus 9', 'xhigh', ''], 'the page shows what the transcript says it ran with');
+  const args = fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8');
+  assert.match(args, new RegExp(`--session-id ${done.sessionId} `));
+  assert.match(args, /--tools Read,Grep,Glob,Bash/);
+  assert.match(args, /--permission-mode dontAsk/);
+  assert.match(args, /--mcp-config .*ultron-delegation-d-[0-9a-f]{6}\.mcp\.json --strict-mcp-config/);
+  assert.match(args, /--allowedTools .*mcp__ultron-hub__ask/);
+  assert.match(args, /--model claude-opus-x --effort high/);
+  const seen = runner.view().find(r => r.id === first.id);
+  assert.deepStrictEqual([seen.tokens, seen.askerTokens, done.askerSession], [1234, 0, 'asker']);
+
+  store.reply(first.id, 'And the tests?');
+  runner.tick();
+  await finished(first.id);
+  assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${done.sessionId} `));
+
+  const second = ask('g1', 'plan', { model: 'gpt-x', effort: 'low' });
+  runner.tick();
+  const codex = await finished(second.id);
+  assert.deepStrictEqual([codex.state, codex.result.trim(), codex.sessionId], ['done', 'Reviewed it.', THREAD]);
+  const codexArgs = fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8');
+  assert.match(codexArgs, new RegExp(`^exec --json -o .* -c sandbox_mode=read-only -c mcp_servers\\.ultron-hub\\.command=.* -c mcp_servers\\.ultron-hub\\.env\\.ULTRON_DELEGATION="${second.id}" -c mcp_servers\\.ultron-hub\\.tool_timeout_sec=\\d+ -c mcp_servers\\.ultron-hub\\.tools\\.ask\\.approval_mode="approve" -m gpt-x -c model_reasoning_effort=low -`));
+
+  const loggedOut = ask('c1', 'review');
+  fs.rmSync(path.join(claudeHome, '.credentials.json'));
+  runner.tick();
+  assert.deepStrictEqual([store.get(loggedOut.id).state, store.get(loggedOut.id).error], ['failed', 'Not signed in']);
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+
+  fs.writeFileSync(path.join(bin, 'slow'), '');
+  const slow = ask('c1', 'review');
+  runner.tick();
+  await until(() => store.get(slow.id).state === 'working');
+  runner.stop(slow.id);
+  assert.strictEqual((await finished(slow.id)).state, 'stopped');
+
+  // Pausing ends the process and keeps the session; resuming picks it up again, and the asker's tokens count from the start.
+  const paused = ask('c1', 'plan');
+  runner.tick();
+  await until(() => store.get(paused.id).state === 'working');
+  used.asker = 700;
+  assert.strictEqual(runner.view().find(r => r.id === paused.id).askerTokens, 600);
+  runner.pause(paused.id);
+  const held = await until(() => store.get(paused.id).state === 'held' && store.get(paused.id));
+  assert.deepStrictEqual([held.error, held.endedAt, held.hold], ['', undefined, true]);
+  fs.rmSync(path.join(bin, 'slow'));
+  runner.resume(paused.id);
+  const resumed = await finished(paused.id);
+  assert.deepStrictEqual([resumed.state, resumed.sessionId], ['done', held.sessionId]);
+  assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${held.sessionId} `));
+
+  // A finished job nobody collected is told to the user once, after the caller has had a moment to pick it up.
+  const waited = questions.length;
+  store.update(first.id, () => ({ told: false, endedAt: Date.now() - 20000, finishNotified: false }));
+  runner.tick();
+  runner.tick();
+  assert.deepStrictEqual(questions.slice(waited), ['Claude 1 finished']);
+  store.update(second.id, () => ({ told: true, endedAt: Date.now() - 20000, finishNotified: false }));
+  runner.tick();
+  assert.strictEqual(questions.length, waited + 1, 'a job its caller already read is not announced');
+  questions.length = waited;
+
+  // A question nobody answered goes to the user, who is told once; a job whose process is gone fails.
+  fs.writeFileSync(path.join(bin, 'slow'), '');
+  const asked = ask('c1', 'review');
+  runner.tick();
+  await until(() => store.get(asked.id).state === 'working');
+  store.ask(asked.id, { text: 'Which one?', audience: 'delegator' });
+  store.update(asked.id, r => ({ question: { ...r.question, at: Date.now() - store.ESCALATE_MS - 1000 } }));
+  runner.tick();
+  assert.strictEqual(store.get(asked.id).question.for, 'user');
+  runner.tick();
+  runner.tick();
+  assert.deepStrictEqual(questions, ['Claude 1 has a question']);
+  runner.answer(asked.id, 'Ship it');
+  assert.deepStrictEqual([store.get(asked.id).state, store.get(asked.id).question, store.get(asked.id).thread.at(-1).from], ['working', null, 'user']);
+  runner.stop(asked.id);
+  assert.strictEqual((await finished(asked.id)).state, 'stopped');
+  fs.rmSync(path.join(bin, 'slow'));
+});
+
+// A small repository, with dependencies that are not committed, for the jobs that change files.
+function makeRepo(name) {
+  const repo = path.join(home, name);
+  fs.mkdirSync(path.join(repo, 'node_modules'), { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Test');
+  git('config', 'user.email', 'test@example.com');
+  fs.writeFileSync(path.join(repo, 'README.md'), 'base\n');
+  fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(repo, 'node_modules', 'dep.txt'), 'dependency');
+  git('add', '.');
+  git('commit', '-q', '-m', 'first');
+  return { repo, git };
+}
+
+test('the hub refuses a kind the account cannot do, asks approval for changes and reuses a saved map of a clean commit', async () => {
+  const { repo, git } = makeRepo('hub-repo');
+  const agent = (id, name, provider) => ({ id, name, provider, tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1', 'claude'), agent('c2', 'Claude 2', 'claude'), agent('g1', 'ChatGPT', 'chatgpt')] }));
+  const caller = hub('c1');
+  const refused = async args => { const reply = await caller.tool('delegate', args); assert.ok(reply.isError); return text(reply); };
+  try {
+    assert.match(await refused({ to: 'Claude 2', kind: 'generate', task: 'A logo' }), /Generate needs ChatGPT; Claude 2 is Claude/);
+    assert.match(await refused({ to: 'Claude 2', kind: 'implement', task: 'Add it', folder: project }), /isn't in a git repository/);
+    assert.match(text(await caller.tool('delegate', { to: 'ChatGPT', kind: 'generate', task: 'A logo', folder: project })), /Started d-/);
+    assert.strictEqual(store.list().find(r => r.kind === 'generate').approval, null, 'images only land in a folder of their own');
+
+    const asked = text(await caller.tool('delegate', { to: 'Claude 2', kind: 'explorer', task: 'Map it', folder: repo }));
+    const first = store.list().find(r => r.kind === 'explorer' && r.cacheKey);
+    assert.match(asked, /Started d-/);
+    store.cache(first.cacheKey, 'The map.');
+    assert.match(text(await caller.tool('delegate', { to: 'Claude 1', kind: 'explorer', task: 'Map it', folder: repo })), /answered from a saved map/);
+    const reused = store.list().find(r => r.cached);
+    assert.deepStrictEqual([reused.state, reused.result, reused.to], ['done', 'The map.', 'c1']);
+    await caller.tool('delegate', { to: 'Claude 2', kind: 'explorer', task: 'Map something else', folder: repo });
+    assert.strictEqual(store.list().filter(r => r.cached).length, 1, 'another question is not answered from the saved map');
+
+    fs.writeFileSync(path.join(repo, 'wip.txt'), 'not committed');
+    await caller.tool('delegate', { to: 'Claude 2', kind: 'explorer', task: 'Map it', folder: repo });
+    assert.strictEqual(store.list().filter(r => r.cached).length, 1, 'a dirty checkout is never answered from the map');
+    const change = text(await caller.tool('delegate', { to: 'Claude 2', kind: 'implement', task: 'Add a file', folder: repo }));
+    assert.match(change, /approves it in Ultron/);
+    assert.match(change, /changes you haven't committed/);
+    const job = store.list().find(r => r.kind === 'implement');
+    assert.match(text(await caller.tool('delegation', { id: job.id })), /Waiting for the user to approve/);
+    assert.strictEqual(git('status', '--porcelain').includes('wip.txt'), true);
+  } finally { caller.stop(); }
+});
+
+runnable('a job that changes files waits for approval, works in its own copy, and the user merges or discards it', async () => {
+  const bin = path.join(home, 'bin-write');
+  const claudeHome = path.join(home, 'claude-home-write');
+  const codexHome = path.join(home, 'codex-home-write');
+  for (const dir of [bin, claudeHome, codexHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  fs.writeFileSync(path.join(codexHome, 'auth.json'), '{}');
+  fakeCli(bin, 'claude', 'echo %* > "%~dp0claude-args.txt"\r\nmore > "%~dp0prompt.txt"\r\nif exist "%~dp0nochange" goto out\r\necho changed> "%CD%\\feature.txt"\r\n'
+    + 'if exist "%~dp0conflict" echo from the delegate> "%CD%\\README.md"\r\n:out\r\necho {"result":"Done.","is_error":false}\r\n');
+  fs.writeFileSync(path.join(bin, 'codex.js'), `const fs = require('fs'), path = require('path');
+const args = process.argv.slice(2);
+fs.writeFileSync(path.join(__dirname, 'codex-args.txt'), args.join(' '));
+process.stdin.resume();
+process.stdin.on('end', () => {
+  fs.writeFileSync('sky.png', 'png');
+  fs.writeFileSync(args[args.indexOf('-o') + 1], 'Made it.');
+  console.log(JSON.stringify({ type: 'thread.started', thread_id: '${THREAD}' }));
+});`);
+  fakeCli(bin, 'codex', `"${process.execPath}" "%~dp0codex.js" %*\r\n`);
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+
+  const accounts = [
+    { id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome },
+    { id: 'g1', name: 'ChatGPT', provider: 'chatgpt', cliHome: codexHome },
+  ];
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+  const { repo, git } = makeRepo('runner-repo');
+  const notes = [];
+  let always = false;
+  const runner = createDelegate({
+    accounts: () => accounts, onChange: () => {}, notify: title => notes.push(title), sessionsOf: () => [], tokensOf: () => ({}),
+    isAllowed: () => always, remember: () => { always = true; },
+  });
+  const ask = (kind, to = 'c1') => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to, kind, task: 'Add a feature file', folder: repo });
+  const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
+  const claudeArgs = () => fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8');
+
+  const job = ask('implement');
+  runner.tick();
+  runner.tick();
+  assert.deepStrictEqual([store.get(job.id).state, store.get(job.id).approval, notes], ['queued', 'pending', ['Claude 1 needs your approval']], 'it waits, and the user is told once');
+  assert.ok(!fs.existsSync(path.join(bin, 'claude-args.txt')), 'nothing ran yet');
+  runner.approve(job.id, 'once');
+  runner.tick();
+  const done = await finished(job.id);
+  assert.deepStrictEqual([done.state, done.changes, done.target], ['done', '1 file, +1 −0', 'main']);
+  assert.match(done.result, new RegExp(`Changes: 1 file, \\+1 −0, on branch ultron/${job.id}`));
+  assert.match(claudeArgs(), /--tools Read,Grep,Glob,Edit,Write,Bash --allowedTools .*Edit\(\.\/\*\*\) Write\(\.\/\*\*\)/);
+  assert.doesNotMatch(claudeArgs(), /git commit/, 'Ultron commits, the delegate does not');
+  assert.ok(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8').includes(`Folder: ${done.worktree}`), 'the delegate is told its own copy, not the original');
+  assert.ok(fs.existsSync(path.join(done.worktree, 'feature.txt')) && !fs.existsSync(path.join(repo, 'feature.txt')), 'the change is in the copy only');
+  assert.ok(fs.existsSync(path.join(done.worktree, 'node_modules', 'dep.txt')), 'the copy borrows the dependencies');
+
+  runner.merge(job.id);
+  assert.ok(fs.existsSync(path.join(repo, 'feature.txt')));
+  assert.match(git('log', '-1', '--format=%s'), /^Merge ultron\/d-/);
+  assert.deepStrictEqual([git('branch', '--list', done.branch), fs.existsSync(done.worktree), store.get(job.id).merged], ['', false, 'merged']);
+  assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep.txt')), 'clearing the copy leaves the real dependencies alone');
+  assert.throws(() => runner.merge(job.id), /Nothing is left/);
+
+  const second = ask('implement');
+  runner.tick();
+  runner.approve(second.id, 'always');
+  fs.rmSync(path.join(repo, 'feature.txt'));
+  git('commit', '-qam', 'remove it');
+  runner.tick();
+  const kept = await finished(second.id);
+  runner.discard(second.id);
+  assert.deepStrictEqual([git('branch', '--list', kept.branch), fs.existsSync(kept.worktree), store.get(second.id).merged], ['', false, 'discarded']);
+  assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep.txt')));
+
+  fs.writeFileSync(path.join(bin, 'nochange'), '');
+  const third = ask('implement');
+  runner.tick();
+  runner.tick();
+  const none = await finished(third.id);
+  assert.deepStrictEqual([none.state, none.merged, notes.length, fs.existsSync(none.worktree)], ['done', 'discarded', 2, false], 'a standing approval skips the question; no changes leaves nothing behind');
+  assert.match(none.result, /It made no changes/);
+  fs.rmSync(path.join(bin, 'nochange'));
+
+  fs.writeFileSync(path.join(bin, 'conflict'), '');
+  const fourth = ask('implement');
+  runner.tick();
+  runner.tick();
+  const clash = await finished(fourth.id);
+  fs.writeFileSync(path.join(repo, 'README.md'), 'changed in the checkout\n');
+  git('commit', '-qam', 'edit the readme');
+  assert.throws(() => runner.merge(fourth.id), /conflicts with your changes in README\.md\. The branch ultron\/d-[0-9a-f]{6} is kept/);
+  assert.deepStrictEqual([git('status', '--porcelain'), git('branch', '--list', clash.branch) !== ''], ['', true], 'the checkout is left as it was');
+  runner.discard(fourth.id);
+  fs.rmSync(path.join(bin, 'conflict'));
+
+  always = false;
+  const denied = ask('implement');
+  runner.tick();
+  runner.approve(denied.id, 'deny');
+  assert.deepStrictEqual([store.get(denied.id).state, store.get(denied.id).error], ['failed', 'You denied this job']);
+
+  const images = ask('generate', 'g1');
+  runner.tick();
+  const made = await finished(images.id);
+  assert.deepStrictEqual([made.state, made.files.map(f => path.basename(f)), made.approval], ['done', ['sky.png'], null]);
+  assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), /sandbox_mode=workspace-write/);
+  assert.match(made.result, /Made it\.\n\nSaved:\n.*sky\.png/);
+});

@@ -8,6 +8,7 @@ const path = require('path');
 const HUB_DIR = path.join(os.homedir(), '.ultron');
 const CREW_FILE = path.join(HUB_DIR, 'crew.json');
 const SESSIONS_FILE = path.join(HUB_DIR, 'sessions.json');
+const AVAILABILITY_FILE = path.join(HUB_DIR, 'availability.json');
 const EVENTS_FILE = path.join(HUB_DIR, 'events.jsonl');
 const MEMORY_DIR = path.join(HUB_DIR, 'memory');
 const NODE_LAUNCHER = path.join(HUB_DIR, 'bin', 'ultron-node.cmd');
@@ -52,4 +53,4 @@ function tailJson(file, bytes) {
 
 const recentEvents = since => tailJson(EVENTS_FILE, 256 * 1024).filter(e => e.t >= since);
 
-module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, EVENTS_FILE, readJson, writeJson, appendEvent, tailJson, recentEvents };
+module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, AVAILABILITY_FILE, EVENTS_FILE, readJson, writeJson, appendEvent, tailJson, recentEvents };

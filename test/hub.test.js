@@ -54,12 +54,21 @@ test('hub shares memory and routes messages between agents', async () => {
     assert.match(init.result.instructions, /Claude 1, Claude 2, ChatGPT/);
     assert.doesNotMatch(init.result.instructions, /leader/i);
     const { tools } = (await claude.call('tools/list')).result;
-    assert.deepStrictEqual(tools.map(t => t.name), ['crew', 'context', 'recall', 'remember', 'update', 'forget', 'send_message', 'check_inbox']);
+    assert.deepStrictEqual(tools.map(t => t.name), ['crew', 'availability', 'delegate', 'delegation', 'delegation_reply', 'delegation_answer', 'delegation_control', 'context', 'recall', 'remember', 'update', 'forget', 'send_message', 'check_inbox']);
 
     const crewText = (await claude.tool('crew')).content[0].text;
     assert.match(crewText, /Claude 2 \(you\): paid · default · idle/);
     assert.match(crewText, /ChatGPT: free · gpt-x\/high · idle/);
     assert.match(init.result.instructions, /Use the crew tool/);
+    assert.match((await claude.tool('availability')).content[0].text, /No usage figures yet/);
+    fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({ updatedAt: Date.now(), accounts: [
+      { id: 'c1', name: 'Claude 1', head: 'paid, idle. For a 1-hour job it has room.', lines: ['weekly limit: 20% used.'] },
+      { id: 'c2', name: 'Claude 2', head: 'paid, idle. For a 1-hour job it is paused.', lines: [] },
+    ] }));
+    const available = (await claude.tool('availability')).content[0].text;
+    assert.match(available, /Checked just now/);
+    assert.match(available, /- Claude 1: paid, idle\. For a 1-hour job it has room\.\n {4}weekly limit: 20% used\./);
+    assert.match(available, /- Claude 2 \(you\): .*paused/);
     assert.ok(init.result.instructions.includes(path.join(home, '.ultron', 'memory')));
     const noteText = 'Tag v* to publish the installer.';
     assert.match((await claude.tool('remember', { kind: 'session', title: 'Release process', text: noteText })).content[0].text, /Saved to sessions\//);

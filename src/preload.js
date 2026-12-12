@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('ultron', {
   open: invoke('accounts:open'),
   usage: invoke('usage:query'),
   liveMap: invoke('live:map'),
+  delegations: Object.fromEntries(['list', 'stop', 'pause', 'resume', 'answer', 'approve', 'merge', 'discard', 'open', 'image'].map(name => [name, invoke(`delegations:${name}`)])),
   health: invoke('health:get'),
   openSession: invoke('sessions:open'),
   setFullscreen: invoke('window:fullscreen'),

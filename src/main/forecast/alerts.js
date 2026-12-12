@@ -65,4 +65,4 @@ function pendingAlerts(accounts, names, seen, now) {
   return alerts;
 }
 
-module.exports = { pendingAlerts };
+module.exports = { pendingAlerts, windowName, when, span };
