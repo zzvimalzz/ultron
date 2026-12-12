@@ -260,7 +260,7 @@ process.stdin.on('end', () => {
   assert.match(args, new RegExp(`--session-id ${done.sessionId} `));
   assert.match(args, /--tools Read,Grep,Glob,Bash/);
   assert.match(args, /--permission-mode dontAsk/);
-  assert.match(args, /--mcp-config .*ultron-delegation-d-[0-9a-f]{6}\.mcp\.json --strict-mcp-config/);
+  assert.match(args, /--mcp-config "?[^ "]*ultron-delegation-d-[0-9a-f]{6}\.mcp\.json"? --strict-mcp-config/);
   assert.match(args, /--allowedTools .*mcp__ultron-hub__ask/);
   assert.match(args, /--model claude-opus-x --effort high/);
   const seen = runner.view().find(r => r.id === first.id);
