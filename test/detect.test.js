@@ -108,3 +108,13 @@ test('CLI versions: read from the --version text, compared part by part', () => 
   assert.strictEqual(newestIn('a AnthropicClaude-19.9902.0-full.nupkg\nb AnthropicClaude-19.9903.1-full.nupkg', /AnthropicClaude-(\d+(?:\.\d+){2})-full\.nupkg/g), '19.9903.1');
   assert.strictEqual(newestIn('nothing', /x(\d+)/g), '');
 });
+
+test('the newest CLI version is read from the update channel set in its settings', () => {
+  const { releaseTag } = require('../src/main/cliversion');
+  const cli = { channelKey: 'autoUpdatesChannel', defaultHome: fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-')) };
+  assert.strictEqual(releaseTag(cli), 'latest');
+  fs.writeFileSync(path.join(cli.defaultHome, 'settings.json'), JSON.stringify({ autoUpdatesChannel: 'stable' }));
+  assert.strictEqual(releaseTag(cli), 'stable');
+  assert.strictEqual(releaseTag({ defaultHome: cli.defaultHome }), 'latest');
+  fs.rmSync(cli.defaultHome, { recursive: true });
+});

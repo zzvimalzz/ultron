@@ -11,7 +11,7 @@ const CLIS = {
     command: 'claude', homeEnv: 'CLAUDE_CONFIG_DIR', defaultHome: path.join(os.homedir(), '.claude'),
     transcripts: 'projects', instructions: 'CLAUDE.md', credentials: '.credentials.json', login: ['auth', 'login'],
     modelArgs: model => ['--model', model], effortArgs: effort => ['--effort', effort], cheapModel: /haiku/i,
-    npmPackage: '@anthropic-ai/claude-code', updateCommand: 'claude update',
+    npmPackage: '@anthropic-ai/claude-code', updateCommand: 'claude update', channelKey: 'autoUpdatesChannel',
   },
   chatgpt: {
     command: 'codex', homeEnv: 'CODEX_HOME', defaultHome: path.join(os.homedir(), '.codex'),

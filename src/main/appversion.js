@@ -1,6 +1,6 @@
 'use strict';
 const { powershell } = require('./profiles');
-const { newer } = require('./cliversion');
+const { isOutdated, newer } = require('./cliversion');
 const { log } = require('../hub/log');
 
 // The installed version of each provider's desktop app (the package version Windows reports) and the newest one published.
@@ -29,8 +29,6 @@ async function latestVersion(provider) {
   if (!res.ok) throw new Error(`Feed answered ${res.status}`);
   return newestIn(await res.text(), APPS[provider].pattern);
 }
-
-const isOutdated = entry => Boolean(entry.installed && entry.latest) && newer(entry.latest, entry.installed);
 
 // `providers()` lists the providers worth checking; `onChange` tells the window. The installed version is read again every
 // minute while an update is waiting, so the tag clears soon after it is installed.
