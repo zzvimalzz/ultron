@@ -943,15 +943,15 @@ button.lc-chip:hover { background: var(--border-strong); color: var(--text); }
 .dg-needs + .dg-group, .page-head + .dg-group { margin-top: 0; }
 .dg-group span { padding: 0 7px; border-radius: var(--r-pill); background: var(--active); font-weight: 500; }
 .dg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: var(--sp-4); max-width: var(--dg-w); }
-.dg-job { --tone: var(--text-3); position: relative; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); overflow: hidden; border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); cursor: pointer; transition: border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.dg-job { --tone: var(--text-3); display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); box-shadow: var(--shadow-1); cursor: pointer; transition: border-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .dg-job:hover { border-color: var(--border-strong); transform: translateY(-1px); }
 .dg-job:active { transform: scale(.995); }
 .dg-job:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.dg-job::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--tone); opacity: 0; }
-.dg-job.work { --tone: var(--accent); }
-.dg-job.ask { --tone: var(--warn); }
-.dg-job.bad { --tone: var(--danger); }
-.dg-job.work::before, .dg-job.ask::before, .dg-job.bad::before { opacity: 1; }
+.dg-job.ask { border-color: color-mix(in srgb, var(--warn) 38%, var(--border)); }
+.dg-job.bad { border-color: color-mix(in srgb, var(--danger) 34%, var(--border)); }
+.dg-job .dg-status { padding: 3px 10px 3px 8px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--tone) 13%, transparent); }
+.dg-job .dg-status i { box-shadow: none; }
+.dg-job .dg-status.idle { background: var(--active); }
 .dg-job-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .dg-job .dg-relay { justify-content: space-between; padding: var(--sp-3) var(--sp-4) var(--sp-2); border-radius: var(--r-md); background: linear-gradient(100deg, color-mix(in srgb, var(--from) 9%, var(--surface-2)), color-mix(in srgb, var(--to) 9%, var(--surface-2))); }
 .dg-job .dg-m { width: 64px; }
