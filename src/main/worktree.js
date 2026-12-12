@@ -28,9 +28,11 @@ function create(record) {
   const branch = `ultron/${record.id}`;
   const target = git.run(repo, 'rev-parse', '--abbrev-ref', 'HEAD');
   const base = git.run(repo, 'rev-parse', 'HEAD');
+  // Git's own answer, because the folder may be spelled differently from the root (short 8.3 names on Windows).
+  const inside = git.run(record.folder, 'rev-parse', '--show-prefix');
   git.run(repo, 'worktree', 'add', '-b', branch, worktree, 'HEAD');
   if (fs.existsSync(path.join(repo, MODULES)) && isIgnored(repo, MODULES)) fs.symlinkSync(path.join(repo, MODULES), path.join(worktree, MODULES), 'junction');
-  return { repo, worktree, branch, target, base, workdir: path.join(worktree, path.relative(repo, record.folder)) };
+  return { repo, worktree, branch, target, base, workdir: path.join(worktree, inside) };
 }
 
 // Commits whatever the delegate changed. `changes` is "3 files, +40 −2" for everything on the branch since it was made.
