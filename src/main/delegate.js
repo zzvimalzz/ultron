@@ -29,12 +29,16 @@ function codexHub(id) {
   return Object.entries(settings).flatMap(([name, value]) => ['-c', `mcp_servers.${HUB}.${name}=${JSON.stringify(value)}`]);
 }
 const SHOWN = 100;
+// A finished job's caller has this long to collect it before the user is told; records older than NOTICE_MS are history.
+const PICKUP_MS = 8 * 1000;
+const NOTICE_MS = 60 * 60 * 1000;
 const bashOf = cmds => cmds.flatMap(cmd => [`Bash(${cmd})`, `Bash(${cmd} *)`]);
 const GIT_READS = bashOf(['git log', 'git diff', 'git show', 'git status', 'git ls-files']);
 // A job that writes may edit inside its own folder (the rules are relative to it) and run the project's tests, but never commit:
 // Ultron does that, outside the sandbox.
 const WRITES = ['Edit(./**)', 'Write(./**)', ...bashOf(['npm test', 'npm run'])];
 const IMAGES = /\.(png|jpe?g|webp|gif)$/i;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
 // Jobs read unless their kind writes: Claude may use search tools and read-only git commands, Codex runs in a read-only sandbox.
 // The hub it sees is in job mode (ask only), so a delegate can't delegate again. Prompts go through stdin; the answer is Claude's
@@ -83,9 +87,10 @@ function keep(record) {
 }
 
 // `accounts()` is the config's account list, `sessionsOf()` the sessions seen, `tokensOf(ids)` the tokens each has used,
+// `ranWith(ids)` the model and effort each ran with (the transcript knows what a default turned out to be),
 // `onChange` tells the window and `notify(title, body)` the user. `isAllowed(record)` and `remember(record)` are the standing
 // approvals for jobs that change files.
-function createDelegate({ accounts, sessionsOf, tokensOf, onChange, notify, isAllowed, remember }) {
+function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), onChange, notify, isAllowed, remember }) {
   const running = new Map();
   const accountOf = id => accounts().find(a => a.id === id);
   const nameOf = id => accountOf(id)?.name || 'An agent';
@@ -191,6 +196,14 @@ function createDelegate({ accounts, sessionsOf, tokensOf, onChange, notify, isAl
         notify(`${nameOf(r.to)} has a question`, r.question.text);
       }
     }
+    // A finished job nobody picked up is told to the user (a caller that was waiting for it has a few seconds to collect it).
+    for (const r of records) {
+      if (!store.FINISHED.includes(r.state) || r.finishNotified || r.state === 'stopped') continue;
+      const age = Date.now() - (r.endedAt || 0);
+      if (age < PICKUP_MS) continue;
+      store.update(r.id, () => ({ finishNotified: true }));
+      if (!r.told && age < NOTICE_MS) notify(r.state === 'done' ? `${nameOf(r.to)} finished` : `${nameOf(r.to)} couldn't finish`, r.state === 'done' ? r.title : r.error || r.title);
+    }
     // A job that fails to start takes no place, so the count is of what is running.
     for (const r of records.filter(x => x.state === 'queued' && !x.stop && !x.hold && x.approval !== 'pending').sort((a, b) => a.createdAt - b.createdAt)) {
       if (running.size >= MAX_RUNNING) break;
@@ -216,15 +229,27 @@ function createDelegate({ accounts, sessionsOf, tokensOf, onChange, notify, isAl
         finish(id, () => ({ approval: 'allowed' }));
       }
     },
+    // An image a job saved, for its conversation: only files inside the folder jobs work in.
+    image(file) {
+      const full = path.resolve(file);
+      if (!full.startsWith(worktree.WORK_DIR + path.sep) || !IMAGES.test(full) || fs.statSync(full).size > MAX_IMAGE_BYTES) throw new Error('Not an image from a job');
+      return `data:image/${path.extname(full).slice(1).toLowerCase().replace('jpg', 'jpeg')};base64,${fs.readFileSync(full).toString('base64')}`;
+    },
     // What a finished implement job left: merge its branch into the one it came from, or throw it away.
     merge(id) { worktree.merge(leftover(id, true)); finish(id, () => ({ merged: 'merged' })); },
     discard(id) { worktree.discard(leftover(id)); finish(id, () => ({ merged: 'discarded' })); },
     // Newest first. `tokens` is what the delegate's session used; `askerTokens` what the asking session used while the job lasted.
+    // `model` and `effort` are what it ran with, else what was asked for, else the account's own choice.
     view() {
       const records = store.list().sort((a, b) => b.createdAt - a.createdAt).slice(0, SHOWN);
-      const tokens = tokensOf(records.flatMap(r => [r.sessionId, r.askerSession]).filter(Boolean));
+      const ids = records.flatMap(r => [r.sessionId, r.askerSession]).filter(Boolean);
+      const tokens = tokensOf(ids);
+      const ran = ranWith(ids);
       return records.map(r => ({
         ...r, tokens: tokens[r.sessionId] || 0,
+        model: ran[r.sessionId]?.model || r.model || accountOf(r.to)?.model || '',
+        effort: ran[r.sessionId]?.effort || r.effort || accountOf(r.to)?.effort || '',
+        askerModel: ran[r.askerSession]?.model || '',
         askerTokens: r.askerSession ? Math.max(0, (r.askerEnd ?? tokens[r.askerSession] ?? 0) - r.askerBase) : 0,
       }));
     },

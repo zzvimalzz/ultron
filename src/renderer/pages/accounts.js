@@ -5,7 +5,7 @@ import { ICONS, badge, button, flip, phase, tip, toast } from '../lib/ui.js';
 import { api, state, accountById, loadTargets, signIn, toastError } from '../lib/state.js';
 import { continueTargets, forecastOf } from '../lib/forecast.js';
 import { limitsStrip } from '../lib/limits.js';
-import { planBadge, planChoices } from '../lib/plan.js';
+import { planBadge, planChoices, updateBadge } from '../lib/plan.js';
 import { openEditor } from './editor.js';
 import { openStartIn } from './startin.js';
 
@@ -23,7 +23,7 @@ function openWithMenu(account) {
 }
 
 function planAsk(account, live) {
-  const badge = planBadge(live);
+  const badge = planBadge(live) + updateBadge(live);
   if (!badge) return '';
   const menu = askFor === account.id ? `<div class="menu" role="menu">${planChoices(account.provider).map(([plan, label]) => `<button role="menuitem" data-plan-pick="${plan}">${label}</button>`).join('')}</div>` : '';
   return `<span class="plan-wrap">${badge}${menu}</span>`;

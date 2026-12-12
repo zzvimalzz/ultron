@@ -62,6 +62,7 @@ test('limitsNote says why there is nothing to show', () => {
 test('a failed check keeps the last good result', () => {
   const good = { state: 'ok', plan: 'pro', models: [1], limits: { windows: [five(10)] }, checkedAt: 1 };
   assert.deepStrictEqual(merge(good, { state: 'error', plan: null, models: [], limits: null, checkedAt: 2 }), { ...good, state: 'error', checkedAt: 2 });
+  assert.deepStrictEqual(merge(good, { state: 'cli-missing', plan: null, models: [], limits: null, checkedAt: 2 }), { ...good, state: 'cli-missing', checkedAt: 2 });
   assert.deepStrictEqual(merge(good, { ...good, limits: { windows: [] }, checkedAt: 3 }).limits, good.limits);
   assert.strictEqual(merge(good, { ...good, limits: null }).limits, null);
 });

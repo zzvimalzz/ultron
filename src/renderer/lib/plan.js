@@ -29,3 +29,10 @@ export function planBadge(live) {
   const ask = live.answered ? 'data-plan-ask role="button" tabindex="0" ' : '';
   return badge(planShort(live.plan), { tone: `${TONES[live.tier]}${live.answered ? ' answered' : ''}`, attrs: `${ask}data-tip="${tip(note)}"` });
 }
+
+// A CLI with a newer release out gets a badge on the card; the drawer says which versions and how to update.
+export function updateBadge(live) {
+  if (!live.cli?.outdated) return '';
+  const { installed, latest, command } = live.cli;
+  return badge('Update', { tone: 'warn', attrs: `data-tip="${tip(`CLI ${installed} → ${latest} is out. Update with: ${command}`)}"` });
+}

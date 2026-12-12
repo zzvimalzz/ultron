@@ -11,11 +11,13 @@ const CLIS = {
     command: 'claude', homeEnv: 'CLAUDE_CONFIG_DIR', defaultHome: path.join(os.homedir(), '.claude'),
     transcripts: 'projects', instructions: 'CLAUDE.md', credentials: '.credentials.json', login: ['auth', 'login'],
     modelArgs: model => ['--model', model], effortArgs: effort => ['--effort', effort], cheapModel: /haiku/i,
+    npmPackage: '@anthropic-ai/claude-code', updateCommand: 'claude update',
   },
   chatgpt: {
     command: 'codex', homeEnv: 'CODEX_HOME', defaultHome: path.join(os.homedir(), '.codex'),
     transcripts: 'sessions', instructions: 'AGENTS.md', credentials: 'auth.json', login: ['login'],
     modelArgs: model => ['-m', model], effortArgs: effort => ['-c', `model_reasoning_effort=${effort}`], cheapModel: /mini/i,
+    npmPackage: '@openai/codex', updateCommand: 'npm install -g @openai/codex',
   },
 };
 
@@ -31,6 +33,11 @@ function which(cmd) {
     if (hit) return hit;
   }
   return null;
+}
+
+// Changes when an update replaces the CLI's executable (or its npm shim).
+function exeStamp(provider) {
+  try { return fs.lstatSync(which(CLIS[provider].command)).mtimeMs; } catch { return 0; }
 }
 
 const homeOf = account => account.cliHome || CLIS[account.provider].defaultHome;
@@ -242,4 +249,4 @@ async function detect(account, options) {
   }
 }
 
-module.exports = { CLIS, CLAUDE_WINDOWS, exists, which, homeOf, cliEnv, signedIn, signInStamp, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseClaudeUsage, parseCodexReplies, detect };
+module.exports = { CLIS, CLAUDE_WINDOWS, exists, which, exeStamp, homeOf, cliEnv, signedIn, signInStamp, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseClaudeUsage, parseCodexReplies, detect };

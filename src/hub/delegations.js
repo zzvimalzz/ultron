@@ -12,7 +12,7 @@ const DIR = path.join(HUB_DIR, 'delegations');
 const ID = /^d-[0-9a-f]{6}$/;
 const ACTIVE = ['queued', 'working', 'waiting', 'held'];
 const FINISHED = ['done', 'failed', 'stopped'];
-const TITLE_CHARS = 60;
+const TITLE_CHARS = 44;
 const KEEP_MS = 30 * 24 * 3600 * 1000;
 // What an agent gets back inline; a longer answer is kept in a file next to the record.
 const INLINE_CHARS = 6000;
@@ -64,14 +64,16 @@ function list() {
 
 const titleOf = task => {
   const first = task.trim().split('\n')[0];
-  return first.length > TITLE_CHARS ? `${first.slice(0, TITLE_CHARS - 1)}…` : first;
+  if (first.length <= TITLE_CHARS) return first;
+  const cut = first.slice(0, TITLE_CHARS);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > TITLE_CHARS / 2 ? cut.lastIndexOf(' ') : TITLE_CHARS - 1)}…`;
 };
 
 // `from` names the caller: { agent, provider, cwd }.
-function create({ from, to, kind, task, folder, model, effort, cacheKey }) {
+function create({ from, to, kind, task, folder, model, effort, cacheKey, picked }) {
   const id = `d-${crypto.randomBytes(3).toString('hex')}`;
   const record = {
-    id, createdAt: Date.now(), from, to, kind, title: titleOf(task), folder, model: model || '', effort: effort || '', cacheKey: cacheKey || '',
+    id, createdAt: Date.now(), from, to, kind, title: titleOf(task), folder, model: model || '', effort: effort || '', cacheKey: cacheKey || '', picked: picked || '',
     state: 'queued', sessionId: null, error: '', result: '', resultFile: '', question: null, told: false, stop: false, hold: false,
     approval: KINDS[kind].approval ? 'pending' : null, notified: false,
     thread: [{ t: Date.now(), from: 'caller', type: 'brief', text: task }],

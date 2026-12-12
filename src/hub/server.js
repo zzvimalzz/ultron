@@ -20,8 +20,9 @@ const JOB = process.env.ULTRON_DELEGATION;
 const ACCOUNT = process.argv[3];
 const PROVIDER_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT' };
 const WEEK_MS = 7 * 24 * 3600 * 1000;
-// MCP clients give up on a tool call after a minute or so; Codex's limit is 60 s.
-const WAIT_MS = 45 * 1000;
+// How long `delegation` may block. Codex gives up on a tool call after 60 s; Claude Code waits far longer, so a Claude caller can
+// stay on a job until it is done instead of leaving it behind.
+const WAIT_MS = { claude: 180 * 1000, chatgpt: 45 * 1000 }[PROVIDER] || 45 * 1000;
 const CAN_RUN_JOBS = ['paid', 'team'];
 // Usage figures older than this say Ultron is closed.
 const STALE_MS = 15 * 60 * 1000;
@@ -110,7 +111,7 @@ function delegateTool({ to, kind, task, folder, model, effort }) {
   const settings = jobSettings(agent, kind, { model, effort });
   // An explorer's map is reused for the same question about the same commit of a clean checkout.
   const cacheKey = kind === 'explorer' && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
-  const record = delegations.create({ from: sender(), to: agent.id, kind, task, folder: cwd, cacheKey, ...settings });
+  const record = delegations.create({ from: sender(), to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, ...settings });
   const saved = cacheKey && delegations.cached(cacheKey);
   if (saved) {
     delegations.update(record.id, r => ({ ...delegations.post(r, 'delegate', 'result', saved), state: 'done', result: saved, cached: true, endedAt: Date.now() }));
@@ -118,7 +119,7 @@ function delegateTool({ to, kind, task, folder, model, effort }) {
   }
   const strain = named && ['wait', 'paused'].includes(availabilityOf(named)?.verdicts?.[spec.hours]) && `${named.name} is short of room for it: ${availabilityOf(named).head}`;
   const notes = [why && `Picked ${agent.name}: ${why}.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
-  return [`Started ${record.id}: ${spec.label} by ${agent.name} (${settings.model || 'default model'}${settings.effort ? `, ${settings.effort} effort` : ''}). Call delegation with id ${record.id} and wait: true to get the answer.`, ...notes].join(' ');
+  return [`Started ${record.id}: ${spec.label} by ${agent.name} (${settings.model || 'default model'}${settings.effort ? `, ${settings.effort} effort` : ''}). Nothing reports back by itself: keep calling delegation with id ${record.id} and wait: true until it is done, then tell the user the answer.`, ...notes].join(' ');
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -309,8 +310,8 @@ const TOOLS = [
     task: text('What you need, with the files or change it is about. The other agent sees only this, not your conversation.'),
     folder: text('Folder to work in; defaults to yours'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
   }, ['kind', 'task']),
-    description: "Give a job to another account's agent, which runs on that account's own plan. Returns an id at once; the job runs on its own." },
-  { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate; leave empty to list yours'), wait: { type: 'boolean', description: 'Wait up to 45 seconds for it to finish' } }),
+    description: "Give a job to another account's agent, which runs on that account's own plan. Returns an id at once. The job does not report back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
+  { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate; leave empty to list yours'), wait: { type: 'boolean', description: `Wait up to ${WAIT_MS / 1000} seconds for it to finish` } }),
     description: 'Check a delegated job, or read its answer once done.' },
   { name: 'delegation_reply', run: delegationReply, inputSchema: object({ id: text('A finished delegation'), text: text('The follow-up; only this is sent, the agent remembers the rest') }, ['id', 'text']),
     description: 'Send a follow-up to a finished delegation. The same session carries on, so nothing is repeated.' },

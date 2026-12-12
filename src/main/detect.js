@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { detect, signedIn, signInStamp } = require('../hub/cli');
+const { detect, exeStamp, signedIn, signInStamp } = require('../hub/cli');
 const { attributeLimits } = require('./limits');
 const { log } = require('../hub/log');
 
@@ -19,10 +19,12 @@ function healAccount(account, models) {
   return model === account.model && effort === account.effort ? null : { model, effort, modelReset: !known };
 }
 
-// A failed check keeps what the last good one found.
+// A failed check keeps what the last good one found: while a CLI updates it is briefly missing or won't answer.
+const FAILED = ['error', 'cli-missing'];
+
 function merge(previous, found) {
   if (!previous) return found;
-  if (found.state === 'error') return { ...previous, state: 'error', checkedAt: found.checkedAt };
+  if (FAILED.includes(found.state)) return { ...previous, state: found.state, checkedAt: found.checkedAt };
   const lost = found.limits && !found.limits.otherLogin && !found.limits.windows.length && previous.limits?.windows.length;
   return lost ? { ...found, limits: previous.limits } : found;
 }
@@ -59,7 +61,7 @@ function createDetection({ store, version, onChange, onReset }) {
       log('plan.check', { account: id, provider: account.provider, state: found.state, ok: found.state !== 'error', windows: found.limits?.windows.length || 0, ms: Date.now() - start }, found.error);
       if (found.limits) found.limits = attributeLimits({ ...found.limits, checkedAt: found.checkedAt }, account, store.get().accounts);
       const earlier = account.limitsSeen && { state: 'ok', limits: account.limitsSeen, checkedAt: account.limitsSeen.checkedAt };
-      const result = { ...merge(results.get(id) || earlier, found), stamp: signInStamp(account) };
+      const result = { ...merge(results.get(id) || earlier, found), stamp: signInStamp(account), exe: exeStamp(account.provider) };
       results.set(id, result);
       persist(account, found);
       return result;
@@ -70,13 +72,14 @@ function createDetection({ store, version, onChange, onReset }) {
     return job;
   }
 
-  function stale(id) {
-    const found = results.get(id);
-    if (!found || Date.now() - found.checkedAt > REFRESH_MS) return true;
+  // A failed check is tried again at the next minute check, and a replaced executable means the CLI was updated.
+  function stale(account) {
+    const found = results.get(account.id);
+    if (!found || FAILED.includes(found.state) || found.exe !== exeStamp(account.provider) || Date.now() - found.checkedAt > REFRESH_MS) return true;
     return Boolean(found.limits?.windows.some(w => w.resetsAt > found.checkedAt && w.resetsAt <= Date.now()));
   }
 
-  const refresh = () => Promise.all(store.get().accounts.filter(a => signedIn(a) && stale(a.id)).map(a => refreshOne(a.id)));
+  const refresh = () => Promise.all(store.get().accounts.filter(a => signedIn(a) && stale(a)).map(a => refreshOne(a.id)));
 
   // Runs on every tick, so a login that has just finished (or a new account) is picked up within seconds.
   function watchSignIn(accounts) {

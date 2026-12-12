@@ -91,3 +91,14 @@ test('a saved model the CLI no longer lists goes back to the default, and so doe
   assert.deepStrictEqual(healAccount({ model: 'small', effort: 'low' }, models), { model: 'small', effort: '', modelReset: false });
   assert.strictEqual(healAccount({ model: 'gone', effort: '' }, []), null);
 });
+
+test('CLI versions: read from the --version text, compared part by part', () => {
+  const { newer, versionIn } = require('../src/main/cliversion');
+  assert.strictEqual(versionIn('2.1.340 (Claude Code)'), '2.1.340');
+  assert.strictEqual(versionIn('codex-cli 0.177.3'), '0.177.3');
+  assert.strictEqual(versionIn('no digits'), '');
+  assert.ok(newer('2.1.346', '2.1.340'));
+  assert.ok(newer('0.200.0', '0.177.3'));
+  assert.ok(!newer('2.1.340', '2.1.340'));
+  assert.ok(!newer('1.9.9', '2.0.0'));
+});

@@ -245,6 +245,7 @@ process.stdin.on('end', () => {
     accounts: () => accounts, onChange: () => {}, notify: (title) => questions.push(title),
     sessionsOf: () => [{ id: 'asker', account: 'c1', cwd: project, started: 0, lastActivity: Date.now() }],
     tokensOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? 1234])),
+    ranWith: ids => Object.fromEntries(ids.filter(id => id !== 'asker').map(id => [id, { model: 'Opus 9', effort: 'xhigh' }])),
   });
   const ask = (to, kind, extra = {}) => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to, kind, task: 'Look at the parser', folder: project, model: '', effort: '', ...extra });
   const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
@@ -253,6 +254,8 @@ process.stdin.on('end', () => {
   runner.tick();
   const done = await finished(first.id);
   assert.deepStrictEqual([done.state, done.result, done.thread.at(-1).type], ['done', 'Mapped it.', 'result']);
+  const shown = runner.view().find(r => r.id === first.id);
+  assert.deepStrictEqual([shown.model, shown.effort, shown.askerModel], ['Opus 9', 'xhigh', ''], 'the page shows what the transcript says it ran with');
   const args = fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8');
   assert.match(args, new RegExp(`--session-id ${done.sessionId} `));
   assert.match(args, /--tools Read,Grep,Glob,Bash/);
@@ -302,6 +305,17 @@ process.stdin.on('end', () => {
   const resumed = await finished(paused.id);
   assert.deepStrictEqual([resumed.state, resumed.sessionId], ['done', held.sessionId]);
   assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${held.sessionId} `));
+
+  // A finished job nobody collected is told to the user once, after the caller has had a moment to pick it up.
+  const waited = questions.length;
+  store.update(first.id, () => ({ told: false, endedAt: Date.now() - 20000, finishNotified: false }));
+  runner.tick();
+  runner.tick();
+  assert.deepStrictEqual(questions.slice(waited), ['Claude 1 finished']);
+  store.update(second.id, () => ({ told: true, endedAt: Date.now() - 20000, finishNotified: false }));
+  runner.tick();
+  assert.strictEqual(questions.length, waited + 1, 'a job its caller already read is not announced');
+  questions.length = waited;
 
   // A question nobody answered goes to the user, who is told once; a job whose process is gone fails.
   fs.writeFileSync(path.join(bin, 'slow'), '');

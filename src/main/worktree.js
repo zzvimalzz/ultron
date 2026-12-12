@@ -65,4 +65,4 @@ function merge(record) {
   discard(record);
 }
 
-module.exports = { create, emptyFolder, commit, discard, merge };
+module.exports = { WORK_DIR, create, emptyFolder, commit, discard, merge };

@@ -20,7 +20,7 @@ function addSkill(rec, t, name) {
 }
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], spawned: [], skills: {}, limitHit: null, ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, effort: null, totals: null, title: null, acts: [], codexCalls: [], spawned: [], skills: {}, limitHit: null, ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -165,6 +165,7 @@ function readCodexLine(rec, line) {
     rec.entrypoint ||= p.originator || 'codex';
   } else if (d.type === 'turn_context') {
     rec.model = p.model || rec.model;
+    rec.effort = p.effort || rec.effort;
     rec.cwd ||= p.cwd || null;
   }
   if (Number.isNaN(t)) return;

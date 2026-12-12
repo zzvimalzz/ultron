@@ -4,7 +4,7 @@ const { CLIS } = require('../../hub/cli');
 const { createScanner } = require('./scan');
 const { createHistory } = require('./history');
 const { buildContext, attribute } = require('./attribution');
-const { aggregate } = require('./aggregate');
+const { aggregate, prettyModel } = require('./aggregate');
 const { snapshotUsage } = require('./buckets');
 const { hourlyLoad, workStretches } = require('./load');
 const delegations = require('../../hub/delegations');
@@ -121,6 +121,17 @@ function createUsage(cacheFile) {
     return used;
   }
 
+  // The model (and, where the transcript says, effort) each of these sessions last ran with, by session id.
+  function ranWith(ids) {
+    const wanted = new Set(ids);
+    const ran = {};
+    for (const rec of Object.values(scanner.records())) {
+      const model = rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model;
+      if (wanted.has(rec.sessionId) && model) ran[rec.sessionId] = { model: prettyModel(model), effort: rec.effort || '' };
+    }
+    return ran;
+  }
+
   // The latest plan limit each account ran into, unless it has had a reply since.
   function limitHits(accounts) {
     if (!ctx) return {};
@@ -147,7 +158,7 @@ function createUsage(cacheFile) {
     return used;
   }
 
-  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, tokensOf, limitHits, skillUse, ready: () => Boolean(ctx) };
+  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, tokensOf, ranWith, limitHits, skillUse, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers, linkSpawned };
