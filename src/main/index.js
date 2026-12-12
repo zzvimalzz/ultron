@@ -5,7 +5,7 @@ const { spawnSync } = require('child_process');
 const { app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, dialog, Notification, Tray, Menu } = require('electron');
 const { createStore, blankAccount } = require('./config');
 const { resolveDataDir, isRunning, profileReady, lastActivityAt } = require('./profiles');
-const { installs, availableTargets, openAccount, openSession, signIn, isLaunchOnly } = require('./targets');
+const { installs, availableTargets, openAccount, openSession, signIn, updateCli, updateApp, isLaunchOnly } = require('./targets');
 const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
 const { CLIS, signedIn } = require('../hub/cli');
@@ -15,6 +15,7 @@ const skills = require('./skills');
 const crew = require('./crew');
 const { createDetection } = require('./detect');
 const { createCliVersions } = require('./cliversion');
+const { createAppVersions } = require('./appversion');
 const { limitsView, limitsNote } = require('./limits');
 const memory = require('../hub/memory');
 const { LOG_DIR, log, timed } = require('../hub/log');
@@ -34,7 +35,7 @@ const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) 
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
 // Reads repeat on every refresh, so they are only logged when they fail; these are logged every time.
-const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:merge', 'delegations:discard', 'delegations:open',
+const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:updateCli', 'accounts:updateApp', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:merge', 'delegations:discard', 'delegations:open',
   'memory:setDir', 'memory:confirm', 'memory:reject', 'memory:keep', 'memory:drop', 'skills:save', 'skills:remove', 'sync:save', 'sync:forget', 'setup:run', 'update:install']);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
 
@@ -67,6 +68,7 @@ let store;
 let usage;
 let detection;
 let cliVersions;
+let appVersions;
 let curator;
 let updater;
 let sync;
@@ -154,7 +156,7 @@ async function overview() {
       limits, limitsNote: limits ? '' : limitsNote(authed ? detection.stateOf(a.id) : 'signed-out', reported),
       running, working, lastOpened, signedIn: authed, launchOnly: isLaunchOnly(a.provider), tokens: used?.total, activeMs: used?.activeMs,
       plan: answered ? a.planAnswer : detection.planOf(a), tier: crew.effectiveTier(a, detected), eligible: crew.eligible(a, detected),
-      answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a), cli: cliVersions.of(a.provider),
+      answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a), cli: cliVersions.of(a.provider), app: appVersions.of(a.provider),
     }];
   }));
 }
@@ -206,7 +208,7 @@ function startLiveUpdates() {
         if (store.get().limitAlerts !== false) announce(forecast.alerts(accounts, view));
       } catch (err) { log('forecast.alerts', { ok: false }, err); }
     }
-    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}${o.cli?.installed}${o.cli?.outdated}`).join()}|${crew.eventsSize()}`;
+    const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}${o.cli?.installed}${o.cli?.outdated}${o.app?.installed}${o.app?.outdated}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
     lastStatus = status;
   };
@@ -246,6 +248,8 @@ function registerIpc() {
     if (part === 'cli' && store.separateHome(id) && store.get().setupDone) connectAgents(store.get().accounts, vaultDir());
     return signIn(accountOf(id), part, store.get().accounts);
   });
+  handle('accounts:updateCli', (_e, id) => updateCli(accountOf(id)));
+  handle('accounts:updateApp', (_e, id) => updateApp(accountOf(id), store.get().accounts));
   handle('accounts:status', (_e, id) => {
     const account = accountOf(id);
     return { cli: signedIn(account), desktop: profileReady(account.dataDir) };
@@ -339,6 +343,7 @@ app.whenReady().then(async () => {
     },
   });
   cliVersions = createCliVersions({ providers: () => [...new Set(store.get().accounts.map(a => a.provider).filter(p => CLIS[p]))], onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
+  appVersions = createAppVersions({ providers: () => [...new Set(store.get().accounts.map(a => a.provider))], onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
   detection = createDetection({ store, version: app.getVersion(), onReset: account => win?.webContents.send('toast', `${account.name}: model reset to default`), onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
   nativeTheme.themeSource = store.get().theme || 'system';
   nativeTheme.on('updated', applyTheme);
@@ -365,6 +370,6 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   createTray();
-  win.once('ready-to-show', () => { detection.start(); cliVersions.start(); updater.start(); });
+  win.once('ready-to-show', () => { detection.start(); cliVersions.start(); appVersions.start(); updater.start(); });
   startLiveUpdates();
 });

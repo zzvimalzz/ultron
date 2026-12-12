@@ -107,4 +107,4 @@ async function findShortcuts(exeName) {
   }
 }
 
-module.exports = { LOCAL, ROAMING, findPackage, resolveDataDir, claudeAccountId, isRunning, profileReady, lastActivityAt, findShortcuts };
+module.exports = { LOCAL, ROAMING, powershell, findPackage, resolveDataDir, claudeAccountId, isRunning, profileReady, lastActivityAt, findShortcuts };

@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('ultron', {
   models: invoke('accounts:models'),
   installs: invoke('accounts:installs'),
   signIn: invoke('accounts:signIn'),
+  updateCli: invoke('accounts:updateCli'),
+  updateApp: invoke('accounts:updateApp'),
   accountStatus: invoke('accounts:status'),
   folders: invoke('accounts:folders'),
   open: invoke('accounts:open'),

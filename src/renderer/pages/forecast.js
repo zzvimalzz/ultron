@@ -198,8 +198,8 @@ function jobRow({ account, entry, a }, project) {
   const [label, tone] = VERDICTS[a.status];
   const fits = a.status === 'go' || a.status === 'tight';
   const runs = project?.accounts[account.id] || 0;
-  const history = !project ? '' : `<em class="fc-usual${account.id === project.usual ? ' on' : ''}" data-tip="${tip(runs ? `${runs} of ${project.runs} past runs of ${project.name}` : `No past runs of ${project.name} on this account`)}">${account.id === project.usual ? 'Your usual' : runs ? `${runs} runs` : 'New here'}</em>`;
-  const expiry = fits && entry.expiring ? `<em class="fc-usual on" data-tip="${tip(lapses(entry.expiring))}">Use it up</em>` : '';
+  const history = !project ? '' : `<em class="badge${account.id === project.usual ? ' accent' : ''}" data-tip="${tip(runs ? `${runs} of ${project.runs} past runs of ${project.name}` : `No past runs of ${project.name} on this account`)}">${account.id === project.usual ? 'Your usual' : runs ? `${runs} runs` : 'New here'}</em>`;
+  const expiry = fits && entry.expiring ? `<em class="badge accent" data-tip="${tip(lapses(entry.expiring))}">Use it up</em>` : '';
   return `<div class="fc-job tone-${tone}" style="--account:${colorHex(account.color)}"><span class="mini">${mascotSVG(account, 22)}</span>
     <div><div class="fc-job-name"><b>${esc(account.name)}</b>${history}${expiry}</div><p>${esc(jobDetail(a))}</p></div>
     <span class="badge ${tone}">${label}</span>${fits ? button('Open', { kind: 'sm', attrs: `data-open="${esc(account.id)}"` }) : ''}</div>`;

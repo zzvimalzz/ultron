@@ -30,9 +30,9 @@ export function planBadge(live) {
   return badge(planShort(live.plan), { tone: `${TONES[live.tier]}${live.answered ? ' answered' : ''}`, attrs: `${ask}data-tip="${tip(note)}"` });
 }
 
-// A CLI with a newer release out gets a badge on the card; the drawer says which versions and how to update.
-export function updateBadge(live) {
-  if (!live.cli?.outdated) return '';
-  const { installed, latest, command } = live.cli;
-  return badge('Update', { tone: 'warn', attrs: `data-tip="${tip(`CLI ${installed} → ${latest} is out. Update with: ${command}`)}"` });
-}
+// A CLI or desktop app with a newer release out gets a badge on the card; clicking it updates the one it names (the CLI in a
+// terminal, the app by opening it or the Store), and the drawer says which versions.
+const updateTag = (label, attr, note) => badge(`${label} update`, { tone: 'good', attrs: `${attr} role="button" tabindex="0" data-tip="${tip(note)}"` });
+export const cliUpdateBadge = ({ cli }) => (cli?.outdated ? updateTag('CLI', 'data-update-cli', `CLI ${cli.installed} → ${cli.latest} is out. Click to run: ${cli.command}`) : '');
+export const appUpdateBadge = ({ app }) => (app?.outdated ? updateTag('App', 'data-update-app', `Desktop app ${app.installed} → ${app.latest} is out. Click to update it.`) : '');
+export const updateBadge = live => cliUpdateBadge(live) + appUpdateBadge(live);

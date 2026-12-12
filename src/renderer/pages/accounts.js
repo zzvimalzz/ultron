@@ -1,7 +1,7 @@
 import { $, $$, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
-import { ICONS, badge, button, flip, phase, tip, toast } from '../lib/ui.js';
+import { ICONS, button, flip, phase, tip, toast } from '../lib/ui.js';
 import { api, state, accountById, loadTargets, signIn, toastError } from '../lib/state.js';
 import { continueTargets, forecastOf } from '../lib/forecast.js';
 import { limitsStrip } from '../lib/limits.js';
@@ -29,13 +29,6 @@ function planAsk(account, live) {
   return `<span class="plan-wrap">${badge}${menu}</span>`;
 }
 
-// Opus · high; nothing for the CLI default.
-function modelChip(account) {
-  if (!account.model) return '';
-  const label = state.models[account.id]?.find(m => m.id === account.model)?.label || account.model;
-  return `<div class="acct-chip">${badge(account.effort ? `${label} · ${account.effort}` : label, { tone: 'muted' })}</div>`;
-}
-
 function card(account, index) {
   const live = state.overview[account.id] || {};
   const hex = colorHex(account.color);
@@ -60,7 +53,7 @@ function card(account, index) {
         <div class="acct-title">
           <div class="acct-names">
             <div class="acct-line"><div class="acct-name">${esc(account.name)}</div>${planAsk(account, live)}</div>
-            ${account.subtitle ? `<div class="acct-sub">${esc(account.subtitle)}</div>` : ''}${modelChip(account)}
+            ${account.subtitle ? `<div class="acct-sub">${esc(account.subtitle)}</div>` : ''}
           </div>
           ${needsSignIn ? `<span class="acct-action">${button('Sign in', { kind: 'primary sm', attrs: 'data-sign-in' })}</span>` : `<div class="split">
             <span class="split-main"${target ? ` data-tip="${tip(`Open with ${target.label}`)}"` : ''}>Open ${ICONS.arrow}</span>
@@ -170,6 +163,12 @@ export function mount(el) {
   on(root, 'click', '[data-sign-in]', async btn => {
     try { await signIn(btn.closest('[data-account]').dataset.account, 'cli'); } catch (err) { toastError(err); }
   });
+  on(root, 'click', '[data-update-cli]', async btn => {
+    try { await api.updateCli(btn.closest('[data-account]').dataset.account); } catch (err) { toastError(err); }
+  });
+  on(root, 'click', '[data-update-app]', async btn => {
+    try { await api.updateApp(btn.closest('[data-account]').dataset.account); } catch (err) { toastError(err); }
+  });
   on(root, 'click', '[data-plan-ask]', btn => {
     const id = btn.closest('[data-account]').dataset.account;
     askFor = askFor === id ? null : id;
@@ -183,7 +182,7 @@ export function mount(el) {
     render();
   });
   on(root, 'click', '[data-account]', (el, e) => {
-    if (!e.target.closest('.menu, [data-menu], [data-edit], [data-sign-in], [data-plan-ask], [data-continue]')) launch(el.dataset.account);
+    if (!e.target.closest('.menu, [data-menu], [data-edit], [data-sign-in], [data-plan-ask], [data-update-cli], [data-update-app], [data-continue]')) launch(el.dataset.account);
   });
   on(root, 'keydown', '[data-account]', (el, e) => {
     if (e.target !== el || (e.key !== 'Enter' && e.key !== ' ')) return;

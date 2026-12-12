@@ -1,7 +1,7 @@
 import { $, esc, on } from '../lib/dom.js';
 import { ACCESSORIES, COLORS, EYES, colorHex, mascotSVG } from '../lib/mascots.js';
 import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer, withSpinner } from '../lib/ui.js';
-import { detectNote, planBadge, planChoices, updateBadge } from '../lib/plan.js';
+import { appUpdateBadge, cliUpdateBadge, detectNote, planBadge, planChoices } from '../lib/plan.js';
 import { ago } from '../lib/format.js';
 import { api, state, accountById, loadModels, loadTargets, saveConfig, signIn, toastError } from '../lib/state.js';
 
@@ -52,14 +52,14 @@ function planSection(account) {
     + `${asking ? `<div class="picks plans">${planChoices(account.provider).map(([plan, label]) => `<button class="pick ${account.planAnswer === plan ? 'on' : ''}" data-plan-answer="${plan}">${label}</button>`).join('')}</div>` : ''}</div>`;
 }
 
-// The installed CLI version, and the command that updates it when a newer one is out.
-function cliSection(live) {
-  if (!live.cli) return '';
-  const { installed, latest, outdated, command } = live.cli;
-  const line = outdated ? `Version ${installed}, ${latest} is out` : `Version ${installed}${latest ? ', up to date' : ''}`;
-  return `<div class="dsec"><span class="cap">CLI</span><div class="plan-row">${updateBadge(live)}<span class="when">${esc(line)}</span>`
-    + `${outdated ? button('Copy update command', { kind: 'sm', attrs: `data-copy-update="${esc(command)}"` }) : ''}</div></div>`;
+// The installed version of the CLI or desktop app, and its update tag when a newer one is out.
+function versionSection(title, info, tag, extra = '') {
+  if (!info) return '';
+  const line = info.outdated ? `Version ${info.installed}, ${info.latest} is out` : `Version ${info.installed}${info.latest ? ', up to date' : ''}`;
+  return `<div class="dsec"><span class="cap">${title}</span><div class="plan-row">${tag}<span class="when">${esc(line)}</span>${info.outdated ? extra : ''}</div></div>`;
 }
+const versionSections = live => versionSection('Desktop app', live.app, appUpdateBadge(live))
+  + versionSection('CLI', live.cli, cliUpdateBadge(live), button('Copy update command', { kind: 'sm', attrs: `data-copy-update="${esc(live.cli?.command)}"` }));
 
 const section = (title, html) => `<div class="dsec"><span class="cap">${title}</span>${html}</div>`;
 
@@ -81,7 +81,7 @@ const openWithSection = account => section('Open with', `<div class="radios" rol
 function drawerBody(account) {
   const look = appearance(account);
   const launchOnly = state.overview[account.id]?.launchOnly;
-  return (launchOnly ? '' : planSection(account) + cliSection(state.overview[account.id] || {}) + modelSections(account))
+  return (launchOnly ? '' : planSection(account) + versionSections(state.overview[account.id] || {}) + modelSections(account))
     + openWithSection(account)
     + `<div class="dsec"><span class="cap">Appearance</span>${look.look}${look.fields}</div>`
     + (launchOnly ? '' : `<div class="dsec">${advanced(account)}</div>`)
@@ -127,6 +127,9 @@ export function mount() {
     const folder = await api.pickFolder();
     if (folder) commit({ [btn.dataset.pick]: folder });
   });
+  for (const [attr, run] of [['update-cli', api.updateCli], ['update-app', api.updateApp]]) {
+    on(drawer, 'click', `[data-${attr}]`, async () => { try { await run(editingId); } catch (err) { toastError(err); } });
+  }
   on(drawer, 'click', '[data-copy-update]', btn => navigator.clipboard.writeText(btn.dataset.copyUpdate).then(() => toast('Update command copied')));
   on(drawer, 'click', '[data-detect]', btn => withSpinner(btn, async () => {
     state.overview = await api.detect(editingId);

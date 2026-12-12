@@ -101,4 +101,10 @@ test('CLI versions: read from the --version text, compared part by part', () => 
   assert.ok(newer('0.200.0', '0.177.3'));
   assert.ok(!newer('2.1.340', '2.1.340'));
   assert.ok(!newer('1.9.9', '2.0.0'));
+  assert.ok(!newer('19.9903.1', '19.9903.1.0'));
+  assert.ok(newer('26.1209.2770.1', '26.1209.2770.0'));
+  assert.strictEqual(versionIn('OpenAI.Codex_26.1209.2770.0_x64'), '26.1209.2770.0');
+  const { newestIn } = require('../src/main/appversion');
+  assert.strictEqual(newestIn('a AnthropicClaude-19.9902.0-full.nupkg\nb AnthropicClaude-19.9903.1-full.nupkg', /AnthropicClaude-(\d+(?:\.\d+){2})-full\.nupkg/g), '19.9903.1');
+  assert.strictEqual(newestIn('nothing', /x(\d+)/g), '');
 });

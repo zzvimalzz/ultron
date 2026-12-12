@@ -2,7 +2,7 @@ import { $, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { markdown } from '../lib/markdown.js';
-import { ICONS, button, modalOpen, onPage, onSegment, openModal, options, pager, paginate, segmented, skeleton, tip, toast } from '../lib/ui.js';
+import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openModal, options, pager, paginate, segmented, skeleton, tip, toast } from '../lib/ui.js';
 import { api, accountById, state as app, toastError } from '../lib/state.js';
 
 const PAGE_SIZE = 12;
@@ -116,7 +116,7 @@ function jobCard(r) {
 function approvalCard(r, answerOnly) {
   return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.from.agent).name)} wants permission</small></span></div>`}`
     + `<p>${esc(accountFor(r.from.agent).name)} wants ${esc(accountFor(r.to).name)} to change files in <code title="${esc(r.folder)}">${esc(basename(r.folder))}</code>. It works in a separate copy on its own branch, and nothing in your files changes until you merge it.</p>`
-    + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { kind: 'sm', attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
+    + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
 }
 
 function askCard(r, answerOnly = false) {
@@ -198,8 +198,13 @@ function message(m, r, i) {
 
 const typing = (account, side) => `<div class="dg-msg ${side}" style="--acc:${colorHex(account.color)}"><span class="dg-face">${mascotSVG(account, 28)}</span><div class="dg-bub">${dots}</div></div>`;
 
-const controls = r => (r.state === 'held' ? button('Resume', { kind: 'primary sm', attrs: `data-resume="${esc(r.id)}"` })
-  : r.state === 'queued' || r.state === 'working' ? button('Pause', { kind: 'sm', icon: ICONS.pause, attrs: `data-pause="${esc(r.id)}"` }) : '');
+// Icons on the back button's row, at the right: pause (or resume) and stop. A job that is asking something can only be stopped.
+const controls = r => {
+  const id = esc(r.id);
+  const pause = r.state === 'held' ? iconButton(`data-resume="${id}"`, ICONS.play, 'Resume')
+    : r.state === 'queued' || r.state === 'working' ? iconButton(`data-pause="${id}"`, ICONS.pause, 'Pause') : '';
+  return `<div class="dg-ctl">${pause}${iconButton(`data-stop="${id}"`, ICONS.stop, 'Stop')}</div>`;
+};
 
 // What a finished job left behind: a branch to merge or discard, or the images it made.
 const outcomeCard = (icon, title, detail, actions = '') => `<div class="dg-outcome"><span class="dg-ico">${icon}</span><div><b>${title}</b><span>${detail}</span></div>${actions ? `<div class="dg-actions">${actions}</div>` : ''}</div>`;
@@ -249,11 +254,11 @@ function detailPage(r) {
   const picked = r.picked ? ` · picked automatically, ${esc(r.picked)}` : '';
   const thinking = r.state === 'working' || r.state === 'queued' ? typing(to, 'r')
     : r.state === 'waiting' && r.question?.for === 'delegator' ? typing(from, 'l') : '';
-  return `<button class="dg-back" data-back>${ICONS.arrow}Delegation</button>`
+  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button>${live ? controls(r) : ''}</div>`
     + `<section class="dg-hero ${r.state}" style="${colours(r)}"><div class="dg-hero-main">`
     + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">${KINDS[r.kind]}${r.cached ? ' · saved map' : ''}</span></div>`
     + `<h1>${esc(r.title)}</h1><p class="dg-sub">Started ${stamp(r.createdAt)}${picked}</p>`
-    + `${live ? `<div class="dg-ctl">${controls(r)}${button('Stop', { kind: 'danger sm', attrs: `data-stop="${esc(r.id)}"` })}</div>` : ''}</div>`
+    + `</div>`
     + `<div class="dg-relay big ${r.state}">${person(from, 80, { side: 'from', detail: r.askerModel || 'Delegator' })}${track(r)}`
     + `${person(to, 80, { side: 'to', working: r.state === 'working', detail: `${r.model || 'Default model'}${r.effort ? ` · ${r.effort}` : ''}` })}${timeline(r)}</div></section>`
     + `<div class="dg-facts">${fact('Time', elapsed(r), `${stamp(r.createdAt)} to ${isLive(r) ? 'now' : stamp(r.endedAt || r.createdAt)}`)}${tokensFact(r, from, to)}`

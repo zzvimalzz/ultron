@@ -155,10 +155,25 @@ async function signIn(account, part, accounts) {
   return null;
 }
 
+// Runs the CLI's own update in a terminal that stays open, so its result can be read.
+function updateCli(account) {
+  const [command, ...args] = CLIS[account.provider].updateCommand.split(' ');
+  const exe = which(command);
+  if (!exe) throw new Error(`${PROVIDERS[account.provider].label} CLI isn't installed`);
+  return inTerminal(`Update: ${PROVIDERS[account.provider].label} CLI`, exe, args, process.env, os.homedir(), true);
+}
+
+// A Store app is updated from the Store's own page; Claude's desktop app updates itself once it is running.
+const STORE_UPDATES = 'ms-windows-store://downloadsandupdates';
+function updateApp(account, accounts) {
+  if (account.provider === 'chatgpt') return shell.openExternal(STORE_UPDATES);
+  return openAccount(account, PROVIDERS[account.provider].defaultTarget, accounts);
+}
+
 function installs() {
   return Object.fromEntries(Object.entries(PROVIDERS).map(([provider, p]) => [provider, isLaunchOnly(provider)
     ? { label: p.label, color: p.color, launchOnly: true }
     : { label: p.label, color: p.color, desktop: isInstalled(provider), cli: Boolean(which(CLIS[provider].command)), download: p.download, multiDesktop: p.multiDesktop }]));
 }
 
-module.exports = { PROVIDERS, isLaunchOnly, inTerminal, isInstalled, installs, availableTargets, openAccount, openSession, sessionTarget, signIn };
+module.exports = { PROVIDERS, isLaunchOnly, inTerminal, isInstalled, installs, availableTargets, openAccount, openSession, sessionTarget, signIn, updateCli, updateApp };

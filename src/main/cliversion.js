@@ -10,13 +10,14 @@ const LATEST_MS = 6 * 3600 * 1000;
 const LATEST_RETRY_MS = 30 * 60 * 1000;
 const TIMEOUT_MS = 10000;
 
-const versionIn = text => String(text).match(/\d+\.\d+\.\d+/)?.[0] || '';
+// Three parts for a CLI, four for a Windows package.
+const versionIn = text => String(text).match(/\d+(?:\.\d+){2,3}/)?.[0] || '';
 
-// True when `a` is a later version than `b`.
+// True when `a` is a later version than `b`; a missing part counts as 0.
 function newer(a, b) {
   const [x, y] = [a, b].map(v => v.split('.').map(Number));
-  const at = x.findIndex((n, i) => n !== y[i]);
-  return at >= 0 && x[at] > y[at];
+  const at = x.concat(y).findIndex((_, i) => (x[i] || 0) !== (y[i] || 0));
+  return at >= 0 && (x[at] || 0) > (y[at] || 0);
 }
 
 function installedVersion(provider) {
