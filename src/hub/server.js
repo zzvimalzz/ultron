@@ -1,19 +1,30 @@
 'use strict';
 // Ultron Hub: a stdio MCP server that Claude Code and Codex start (through Ultron's executable in
 // Node mode) to share memory and messages. Ultron keeps crew.json (the account roster) and sessions.json current.
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const memory = require('./memory');
+const delegations = require('./delegations');
+const { CLIS } = require('./cli');
+const git = require('./git');
 const { object, text } = require('./schema');
 const { log, timed } = require('./log');
 const { whoAmI } = require('./who');
-const { HUB_DIR, MEMORY_DIR, CREW_FILE, readJson, writeJson, appendEvent, recentEvents } = require('./files');
+const { HUB_DIR, MEMORY_DIR, CREW_FILE, AVAILABILITY_FILE, readJson, writeJson, appendEvent, recentEvents } = require('./files');
 
 const PROVIDER = process.argv[2] || 'claude';
+// Ultron starts a delegate with the hub in job mode: it has one tool, ask, and nothing else of the hub.
+const JOB = process.env.ULTRON_DELEGATION;
 const ACCOUNT = process.argv[3];
 const PROVIDER_NAMES = { claude: 'Claude', chatgpt: 'ChatGPT' };
 const WEEK_MS = 7 * 24 * 3600 * 1000;
+// MCP clients give up on a tool call after a minute or so; Codex's limit is 60 s.
+const WAIT_MS = 45 * 1000;
+const CAN_RUN_JOBS = ['paid', 'team'];
+// Usage figures older than this say Ultron is closed.
+const STALE_MS = 15 * 60 * 1000;
 const INBOX_DIR = path.join(HUB_DIR, 'inbox');
 const memoryDir = () => readJson(CREW_FILE, {}).memoryDir || MEMORY_DIR;
 
@@ -28,8 +39,191 @@ function sender() {
 
 function crewTool() {
   const { crew, me } = self();
-  const lines = crew.agents.map(a => `- ${a.name}${me && a.id === me.id ? ' (you)' : ''}: ${a.tier} · ${a.model || 'default'}${a.effort ? `/${a.effort}` : ''} · ${a.status}`);
+  const lines = crew.agents.flatMap(a => [
+    `- ${a.name}${me && a.id === me.id ? ' (you)' : ''}: ${a.tier} · ${a.model || 'default'}${a.effort ? `/${a.effort}` : ''} · ${a.status}`,
+    ...(a.models?.length ? [`    models (effort levels): ${a.models.filter(m => m.id).map(m => `${m.id}${m.efforts.length ? ` (${m.efforts.join('/')})` : ''}`).join(', ') || 'default only'}`] : []),
+  ]);
   return lines.join('\n') || 'No agents yet. Open Ultron and add an account.';
+}
+
+// Ultron writes the file each minute while it runs; an old file means it is closed.
+function availabilityTool() {
+  const { me } = self();
+  const { updatedAt, accounts = [] } = readJson(AVAILABILITY_FILE, {});
+  if (!accounts.length) return 'No usage figures yet. Ultron fills them in once it is open and has read the accounts.';
+  const minutes = Math.round((Date.now() - updatedAt) / 60000);
+  const age = minutes < 2 ? 'just now' : `${minutes} min ago${minutes > 15 ? ', so Ultron may be closed and these may be out of date' : ''}`;
+  const rows = accounts.map(a => [`- ${a.name}${me && a.id === me.id ? ' (you)' : ''}: ${a.head}`, ...a.lines.map(l => `    ${l}`)].join('\n'));
+  return [`Best account for new work first. Checked ${age}.`, ...rows].join('\n');
+}
+
+const { sameFolder } = delegations;
+
+// The model and effort a job runs with: what the caller asked for if the account offers it, else a cheap model for an
+// explorer, else the account's own choice.
+function jobSettings(agent, kind, { model, effort }) {
+  const offered = agent.models || [];
+  if (model && offered.length && !offered.some(m => m.id === model)) {
+    throw new Error(`${agent.name} has no model "${model}". It has: ${offered.filter(m => m.id).map(m => m.id).join(', ') || 'only its default'}.`);
+  }
+  const chosen = model || (delegations.KINDS[kind].cheap && offered.find(m => CLIS[agent.provider].cheapModel.test(m.id))?.id) || agent.model || '';
+  const efforts = offered.find(m => m.id === chosen)?.efforts || [];
+  if (effort && offered.length && !efforts.includes(effort)) throw new Error(`${chosen || 'That model'} takes ${efforts.length ? `these effort levels: ${efforts.join(', ')}` : 'no effort setting'}.`);
+  return { model: chosen, effort: effort || [delegations.KINDS[kind].effort, agent.effort].find(e => e && efforts.includes(e)) || '' };
+}
+
+const availabilityOf = agent => readJson(AVAILABILITY_FILE, {}).accounts?.find(r => r.id === agent.id);
+const canTake = (agent, spec) => CAN_RUN_JOBS.includes(agent.tier) && (!spec.providers || spec.providers.includes(agent.provider));
+
+// "auto": the account with the most room for a job of this kind, by the forecast Ultron publishes each minute. Never the asker's
+// own account (the point is to use another one's room); one without usage figures only when none has room for sure.
+function pickAgent(crew, me, spec) {
+  const { updatedAt = 0, accounts: ranked = [] } = readJson(AVAILABILITY_FILE, {});
+  const fresh = Date.now() - updatedAt < STALE_MS;
+  const verdictOf = agent => (fresh && ranked.find(r => r.id === agent.id)?.verdicts?.[spec.hours]) || 'unknown';
+  const order = [...(fresh ? ranked.map(r => r.id) : []), ...crew.agents.map(a => a.id)];
+  const options = [...new Set(order)].map(id => crew.agents.find(a => a.id === id)).filter(a => a && canTake(a, spec) && a.id !== me?.id);
+  const why = { go: `it has room for a ${spec.hours} h job`, tight: 'it has the most room, though little', unknown: 'no usage figures are available' };
+  for (const verdict of Object.keys(why)) {
+    const agent = options.find(a => verdictOf(a) === verdict);
+    if (agent) return { agent, why: why[verdict] };
+  }
+  throw new Error(options.length ? `No account has room for a ${spec.hours} h job right now: ${options.map(a => `${a.name} ${verdictOf(a) === 'paused' ? 'is paused' : 'should wait for its limit to reset'}`).join(', ')}.`
+    : `No other account can take a ${spec.label.toLowerCase()} job.`);
+}
+
+function delegateTool({ to, kind, task, folder, model, effort }) {
+  const { crew, me } = self();
+  const spec = delegations.KINDS[kind];
+  if (!spec) throw new Error(`Unknown kind "${kind}". Kinds: ${Object.keys(delegations.KINDS).join(', ')}.`);
+  const auto = !to || to.trim().toLowerCase() === 'auto';
+  const named = auto ? null : crew.agents.find(a => a.name.toLowerCase() === to.trim().toLowerCase() || a.id === to);
+  if (!auto && !named) throw new Error(`No agent called "${to}". Agents: ${crew.agents.map(a => a.name).join(', ')}.`);
+  if (named && !CAN_RUN_JOBS.includes(named.tier)) throw new Error(`${named.name} is on a ${named.tier} plan and can't run jobs.`);
+  if (named && !canTake(named, spec)) throw new Error(`${spec.label} needs ${spec.providers.map(p => PROVIDER_NAMES[p]).join(' or ')}; ${named.name} is ${PROVIDER_NAMES[named.provider]}.`);
+  const { agent, why } = named ? { agent: named } : pickAgent(crew, me, spec);
+  memory.refuseSecrets(task);
+  const cwd = path.resolve(folder || process.cwd());
+  if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error(`${cwd} isn't a folder.`);
+  const repo = git.root(cwd);
+  if (kind === 'implement' && !repo) throw new Error(`${cwd} isn't in a git repository with a commit. Implement works on a copy of one.`);
+  const settings = jobSettings(agent, kind, { model, effort });
+  // An explorer's map is reused for the same question about the same commit of a clean checkout.
+  const cacheKey = kind === 'explorer' && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
+  const record = delegations.create({ from: sender(), to: agent.id, kind, task, folder: cwd, cacheKey, ...settings });
+  const saved = cacheKey && delegations.cached(cacheKey);
+  if (saved) {
+    delegations.update(record.id, r => ({ ...delegations.post(r, 'delegate', 'result', saved), state: 'done', result: saved, cached: true, endedAt: Date.now() }));
+    return `${record.id} is answered from a saved map of this commit. Call delegation with id ${record.id} to read it.`;
+  }
+  const strain = named && ['wait', 'paused'].includes(availabilityOf(named)?.verdicts?.[spec.hours]) && `${named.name} is short of room for it: ${availabilityOf(named).head}`;
+  const notes = [why && `Picked ${agent.name}: ${why}.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
+  return [`Started ${record.id}: ${spec.label} by ${agent.name} (${settings.model || 'default model'}${settings.effort ? `, ${settings.effort} effort` : ''}). Call delegation with id ${record.id} and wait: true to get the answer.`, ...notes].join(' ');
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const asksCaller = record => record.state === 'waiting' && record.question.for === 'delegator';
+const questionOf = record => `asks: "${record.question.text}"${record.question.options.length ? ` (options: ${record.question.options.join(' / ')})` : ''}`;
+
+function describeJob(record, crew) {
+  const name = crew.agents.find(a => a.id === record.to)?.name || 'An account';
+  const head = `${record.id} · ${delegations.KINDS[record.kind].label} by ${name} (${record.model || 'default model'}${record.effort ? `, ${record.effort}` : ''}) · ${record.state}`;
+  if (record.state === 'done') return `${head}\n\n${record.result.slice(0, delegations.INLINE_CHARS)}${record.resultFile ? `\n\n(Cut short. Full answer: ${record.resultFile})` : ''}`;
+  if (record.state === 'failed') return `${head}\n\n${record.error || 'It failed.'}`;
+  if (record.approval === 'pending') return `${head}\n\nWaiting for the user to approve it in Ultron.`;
+  if (record.state === 'held') return `${head}\n\nPaused. Call delegation_control with action resume to carry on.`;
+  if (asksCaller(record)) return `${head}\n\n${name} ${questionOf(record)}\nAnswer it with delegation_answer, or pass it to the user with ask_user.`;
+  if (record.state === 'waiting') return `${head}\n\n${name} ${questionOf(record)}\nWaiting for the user to answer.`;
+  if (record.state === 'stopped') return head;
+  return `${head}\n\nStill running. Call delegation with this id and wait: true to keep waiting.`;
+}
+
+async function delegationTool({ id, wait }) {
+  const { crew, me } = self();
+  if (!id) {
+    const mine = delegations.list().filter(r => !me || r.from.agent === me.id).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
+    return mine.map(r => describeJob(r, crew).split('\n')[0]).join('\n') || 'No delegations yet.';
+  }
+  let record = delegations.get(id);
+  if (!record) throw new Error(`No delegation ${id}.`);
+  const deadline = Date.now() + WAIT_MS;
+  while (wait && delegations.ACTIVE.includes(record.state) && record.state !== 'held' && !asksCaller(record) && Date.now() < deadline) {
+    await sleep(1000);
+    record = delegations.get(id);
+  }
+  if (delegations.FINISHED.includes(record.state)) delegations.update(id, () => ({ told: true }));
+  return describeJob(record, crew);
+}
+
+function delegationReply({ id, text }) {
+  const record = delegations.get(id);
+  if (!record) throw new Error(`No delegation ${id}.`);
+  if (!delegations.FINISHED.includes(record.state) || !record.sessionId) throw new Error(`${id} is ${record.state}; a follow-up can only go to a finished job that started.`);
+  if (record.merged) throw new Error(`The changes of ${id} are already ${record.merged}. Start a new delegation.`);
+  memory.refuseSecrets(text);
+  delegations.reply(id, text);
+  return `Sent. ${id} carries on in the same session; call delegation with wait: true for the answer.`;
+}
+
+function delegationAnswer({ id, text, ask_user: askUser }) {
+  const record = delegations.get(id);
+  if (!record) throw new Error(`No delegation ${id}.`);
+  if (!record.question) throw new Error(`${id} has no open question.`);
+  if (record.question.for === 'user') throw new Error('That question is for the user; Ultron has asked them.');
+  if (askUser) {
+    delegations.escalate(id);
+    return `Passed to the user. ${id} carries on once they answer.`;
+  }
+  if (!text) throw new Error('Give the answer in text, or set ask_user.');
+  memory.refuseSecrets(text);
+  delegations.answer(id, 'caller', text);
+  return `Answered. ${id} carries on; call delegation with wait: true for the result.`;
+}
+
+const CONTROLS = {
+  pause: { from: ['queued', 'working'], run: id => delegations.update(id, () => ({ hold: true })), done: 'Pausing. Its session is kept; resume carries on where it stopped.' },
+  resume: { from: ['held'], run: delegations.resume, done: 'Resuming in the same session.' },
+  stop: { from: delegations.ACTIVE, run: id => delegations.update(id, () => ({ stop: true })), done: 'Stopping. Its session is kept, so delegation_reply can pick it up again.' },
+};
+
+function delegationControl({ id, action }) {
+  const record = delegations.get(id);
+  if (!record) throw new Error(`No delegation ${id}.`);
+  const control = CONTROLS[action];
+  if (!control) throw new Error(`Unknown action "${action}". Actions: ${Object.keys(CONTROLS).join(', ')}.`);
+  if (!control.from.includes(record.state)) throw new Error(`${id} is ${record.state}; ${action} needs it to be ${control.from.join(' or ')}.`);
+  control.run(id);
+  return `${id}: ${control.done}`;
+}
+
+// A job that finished while the caller was busy elsewhere is mentioned on its next hub call.
+function finishedNotes() {
+  const { me } = self();
+  if (!me) return '';
+  const mine = delegations.list().filter(r => r.from.agent === me.id && sameFolder(r.from.cwd, process.cwd()));
+  const done = mine.filter(r => !r.told && delegations.FINISHED.includes(r.state));
+  const asking = mine.filter(r => asksCaller(r) && !r.question.told);
+  for (const r of done) delegations.update(r.id, () => ({ told: true }));
+  for (const r of asking) delegations.update(r.id, x => ({ question: { ...x.question, told: true } }));
+  return [
+    ...done.map(r => `Delegation ${r.id} (${delegations.KINDS[r.kind].label}) is ${r.state}. Call delegation with id ${r.id} to read it.`),
+    ...asking.map(r => `Delegation ${r.id} ${questionOf(r)} Answer with delegation_answer.`),
+  ].map(line => `\n\n${line}`).join('');
+}
+
+// Job mode: the delegate's one way to ask. It waits here for the answer, from the one who asked or from the user.
+async function askTool({ question, options, audience }) {
+  if (!delegations.ask(JOB, { text: question, options, audience })) throw new Error('This job is gone.');
+  const deadline = Date.now() + delegations.ANSWER_WAIT_MS;
+  while (Date.now() < deadline) {
+    await sleep(1000);
+    const record = delegations.get(JOB);
+    if (!record) break;
+    if (!record.question) return [...record.thread].reverse().find(m => m.type === 'answer').text;
+  }
+  delegations.update(JOB, () => ({ question: null, state: 'working' }));
+  return 'No answer came. Carry on with your best judgement and say what you assumed.';
 }
 
 // Every memory tool leaves one event with a title only, never note text, so Ultron can show what the agents are doing.
@@ -107,6 +301,23 @@ function checkInbox() {
 const TOOLS = [
   { name: 'crew', run: crewTool, inputSchema: object(),
     description: 'List the AI agents on this PC, their plan and model, and who is working right now.' },
+  { name: 'availability', run: availabilityTool, inputSchema: object(),
+    description: 'Which account has usage room right now, best first: each limit, its forecast, and whether a job of 30 min to 4 h fits. Call when the user asks which account to use, whether one is free, or how much usage is left.' },
+  { name: 'delegate', run: delegateTool, inputSchema: object({
+    to: text('Agent name from crew, only if the user asked for that account. Leave empty or "auto" and Ultron picks the account with the most room.'),
+    kind: { type: 'string', enum: Object.keys(delegations.KINDS), description: "explorer maps a folder or repo, review checks code or a change, plan plans work (all read-only). implement changes code on its own branch in a copy of the repo, after the user approves, and the user merges it. generate makes images and needs ChatGPT." },
+    task: text('What you need, with the files or change it is about. The other agent sees only this, not your conversation.'),
+    folder: text('Folder to work in; defaults to yours'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
+  }, ['kind', 'task']),
+    description: "Give a job to another account's agent, which runs on that account's own plan. Returns an id at once; the job runs on its own." },
+  { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate; leave empty to list yours'), wait: { type: 'boolean', description: 'Wait up to 45 seconds for it to finish' } }),
+    description: 'Check a delegated job, or read its answer once done.' },
+  { name: 'delegation_reply', run: delegationReply, inputSchema: object({ id: text('A finished delegation'), text: text('The follow-up; only this is sent, the agent remembers the rest') }, ['id', 'text']),
+    description: 'Send a follow-up to a finished delegation. The same session carries on, so nothing is repeated.' },
+  { name: 'delegation_answer', run: delegationAnswer, inputSchema: object({ id: text('A delegation that asks you something'), text: text('Your answer'), ask_user: { type: 'boolean', description: 'Pass the question to the user instead of answering' } }, ['id']),
+    description: 'Answer a question a delegated agent asked you, or pass it to the user when only they can decide.' },
+  { name: 'delegation_control', run: delegationControl, inputSchema: object({ id: text('The delegation'), action: { type: 'string', enum: Object.keys(CONTROLS), description: 'pause holds it (its session is kept), resume carries on, stop ends it' } }, ['id', 'action']),
+    description: 'Pause, resume or stop a delegation.' },
   { name: 'context', run: contextTool, inputSchema: object(),
     description: "What you should know right now: durable memory and the current project's overview and state. Call at the start of substantive work." },
   { name: 'recall', run: recallTool, inputSchema: object({ query: text('Words to search for; leave empty to list recent notes') }),
@@ -127,16 +338,25 @@ const TOOLS = [
     description: 'Read the messages other agents sent you since you last checked.' },
 ];
 
+const ASK_TOOL = { name: 'ask', run: askTool, inputSchema: object({
+  question: text('One short question'), options: { type: 'array', items: { type: 'string' }, description: 'Up to 6 likely answers, if there are clear choices' },
+  audience: { type: 'string', enum: ['delegator', 'user'], description: 'delegator: the agent that gave you this job would know. user: only the person can decide.' },
+}, ['question', 'audience']),
+  description: 'Ask the one who gave you this job, or the user, and wait for the answer. Use it once, only for something you cannot find in the files.' };
+
 function instructions() {
+  if (JOB) return 'You are doing a job for another agent. Use ask only for what you cannot find yourself.';
   const { crew } = self();
   return [
     `Ultron Hub connects you to the other AI agents on this PC (${crew.agents.map(a => a.name).join(', ') || 'none yet'}).`,
     `This device's memory vault is ${memoryDir()}. Call context at the start, recall before work that may have history, and remember outcomes (kind: session) and decisions before you finish. Follow PROTOCOL.md in the vault.`,
-    'Use the crew tool to see who else is here. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
+    'Use the crew tool to see who else is here, and availability to see which account has usage room. Use delegate to give another account a job (explore, review, plan, implement or generate; leave `to` empty and Ultron picks the account with room, or name one if the user asked) and delegation to read the answer. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
   ].join('\n');
 }
 
-memory.ensureVault(memoryDir());
+if (!JOB) memory.ensureVault(memoryDir());
+
+const tools = () => (JOB ? [ASK_TOOL] : TOOLS);
 
 let client = '';
 const caller = () => ({ provider: PROVIDER, account: self().me?.id || null, client });
@@ -149,13 +369,13 @@ async function handle(msg) {
     return { protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'ultron-hub', version: '1.0.0' }, instructions: instructions() };
   }
   if (method === 'ping') return {};
-  if (method === 'tools/list') return { tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
+  if (method === 'tools/list') return { tools: tools().map(({ name, description, inputSchema }) => ({ name, description, inputSchema })) };
   if (method === 'tools/call') {
-    const tool = TOOLS.find(t => t.name === params.name);
+    const tool = tools().find(t => t.name === params.name);
     if (!tool) throw Object.assign(new Error(`Unknown tool ${params.name}`), { code: -32602 });
     try {
       const reply = await timed('hub.tool', { tool: tool.name, ...caller() }, () => tool.run(params.arguments || {}));
-      return { content: [{ type: 'text', text: reply }] };
+      return { content: [{ type: 'text', text: JOB ? reply : reply + finishedNotes() }] };
     } catch (err) {
       return { content: [{ type: 'text', text: err.message }], isError: true };
     }

@@ -20,7 +20,7 @@ const STEPS = [
   step('accounts', count('#page-accounts .acct')),
   step('drawer', `${click('#page-accounts [data-edit]')} 1`),
   step('drawerClosed', "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1"),
-  ...['usage', 'forecast', 'settings', 'ultron'].flatMap(page => [
+  ...['usage', 'forecast', 'settings', 'ultron', 'delegation'].flatMap(page => [
     step(`open-${page}`, `${click(`[data-page="${page}"]`)} 1`),
     step(page, count(`#page-${page} *:not(.skeleton)`)),
   ]),

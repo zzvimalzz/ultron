@@ -20,7 +20,7 @@ function addSkill(rec, t, name) {
 }
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], skills: {}, limitHit: null, ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, totals: null, title: null, acts: [], codexCalls: [], spawned: [], skills: {}, limitHit: null, ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -56,6 +56,22 @@ function addCodexCall(rec, t, command) {
   if (rec.codexCalls.length > CALLS_KEPT) rec.codexCalls.shift();
 }
 
+// The desktop app answers a started session with its own id; that id is how the child is found later.
+const SPAWN_RESULT = /Started session ".*?" \(session_id: (local_[0-9a-f-]{36})/;
+const SPAWNS_KEPT = 20;
+
+function addSpawns(rec, line) {
+  const d = parseJson(line);
+  if (d?.type !== 'user' || !Array.isArray(d.message?.content)) return;
+  for (const block of d.message.content) {
+    if (block.type !== 'tool_result') continue;
+    const text = Array.isArray(block.content) ? block.content.map(c => c.text || '').join('') : String(block.content || '');
+    const id = text.match(SPAWN_RESULT)?.[1];
+    if (id && !rec.spawned.includes(id)) rec.spawned.push(id);
+  }
+  if (rec.spawned.length > SPAWNS_KEPT) rec.spawned.shift();
+}
+
 // A reply refused for a used-up plan window, as { t, minutes, resetsAt }.
 function addLimitHit(rec, t, quota) {
   const minutes = CLAUDE_WINDOWS[quota?.rateLimitType];
@@ -79,6 +95,7 @@ function readClaudeLine(rec, line) {
     return;
   }
   if (!line.includes('"type":"assistant"')) {
+    if (line.includes('(session_id: local_')) addSpawns(rec, line);
     if (line.includes('[Request interrupted by user')) rec.ended = true;
     return;
   }

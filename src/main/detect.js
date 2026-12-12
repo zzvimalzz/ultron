@@ -102,6 +102,7 @@ function createDetection({ store, version, onChange, onReset }) {
     checkedAt: account => results.get(account.id)?.checkedAt || account.plan?.checkedAt || 0,
     detecting: id => inflight.has(id),
     stateOf: id => results.get(id)?.state || '',
+    modelsOf: id => results.get(id)?.models || [],
     limitsOf: id => results.get(id)?.limits || null,
     models: async id => {
       const found = results.get(id) || await refreshOne(id);

@@ -10,12 +10,12 @@ const CLIS = {
   claude: {
     command: 'claude', homeEnv: 'CLAUDE_CONFIG_DIR', defaultHome: path.join(os.homedir(), '.claude'),
     transcripts: 'projects', instructions: 'CLAUDE.md', credentials: '.credentials.json', login: ['auth', 'login'],
-    modelArgs: model => ['--model', model], effortArgs: effort => ['--effort', effort],
+    modelArgs: model => ['--model', model], effortArgs: effort => ['--effort', effort], cheapModel: /haiku/i,
   },
   chatgpt: {
     command: 'codex', homeEnv: 'CODEX_HOME', defaultHome: path.join(os.homedir(), '.codex'),
     transcripts: 'sessions', instructions: 'AGENTS.md', credentials: 'auth.json', login: ['login'],
-    modelArgs: model => ['-m', model], effortArgs: effort => ['-c', `model_reasoning_effort=${effort}`],
+    modelArgs: model => ['-m', model], effortArgs: effort => ['-c', `model_reasoning_effort=${effort}`], cheapModel: /mini/i,
   },
 };
 

@@ -22,6 +22,7 @@ const { createCurator } = require('./curator');
 const { createSync } = require('./sync');
 const { createForecast } = require('./forecast');
 const { createHandoff } = require('./handoff');
+const { createDelegate } = require('./delegate');
 const { health } = require('./health');
 const { FOLDER_MS, isFolder, startFolders } = require('./folders');
 
@@ -32,7 +33,7 @@ const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) 
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
 // Reads repeat on every refresh, so they are only logged when they fail; these are logged every time.
-const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job',
+const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:merge', 'delegations:discard',
   'memory:setDir', 'memory:confirm', 'memory:reject', 'memory:keep', 'memory:drop', 'skills:save', 'skills:remove', 'sync:save', 'sync:forget', 'setup:run', 'update:install']);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
 
@@ -68,6 +69,7 @@ let curator;
 let updater;
 let sync;
 let forecast;
+let delegate;
 const notifications = new Set();
 
 const vaultDir = () => store.get().memory.dir || MEMORY_DIR;
@@ -155,13 +157,13 @@ async function overview() {
   }));
 }
 
-// In the app a toast is enough; otherwise a system notification that opens the Forecast page.
-function announce(alerts) {
+// In the app a toast is enough; otherwise a system notification that opens a page (Forecast unless told otherwise).
+function announce(alerts, page = 'forecast') {
   for (const { title, body } of alerts) {
     if (win?.isFocused()) { win.webContents.send('toast', `${title}. ${body}`); continue; }
     const note = new Notification({ title, body });
     notifications.add(note);
-    note.on('click', () => { showWindow(); win.webContents.send('navigate', 'forecast'); });
+    note.on('click', () => { showWindow(); win.webContents.send('navigate', page); });
     note.on('close', () => notifications.delete(note));
     note.show();
   }
@@ -194,10 +196,13 @@ function startLiveUpdates() {
     lastHomes = homes;
     const changed = await usage.refresh(accounts);
     const view = await overview();
-    crew.publish(store.get(), view, usage.sessions(accounts));
-    if (store.get().limitAlerts !== false && usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
+    crew.publish(store.get(), view, usage.sessions(accounts), detection.modelsOf);
+    if (usage.ready() && Date.now() - lastAlertCheck > ALERT_CHECK_MS) {
       lastAlertCheck = Date.now();
-      try { announce(forecast.alerts(accounts, view)); } catch (err) { log('forecast.alerts', { ok: false }, err); }
+      try {
+        crew.publishAvailability(accounts, view, forecast.evaluate(accounts, view).accounts);
+        if (store.get().limitAlerts !== false) announce(forecast.alerts(accounts, view));
+      } catch (err) { log('forecast.alerts', { ok: false }, err); }
     }
     const status = `${Object.values(view).map(o => `${o.running}${o.working}${o.tier}${o.detecting}${o.limits?.paused?.resetsAt}`).join()}|${crew.eventsSize()}`;
     if ((changed || status !== lastStatus) && win && !win.isDestroyed()) win.webContents.send('live');
@@ -253,6 +258,9 @@ function registerIpc() {
     return used;
   });
   handle('live:map', () => crew.liveMap(store.get(), usage.sessions(usageAccounts())));
+  handle('delegations:list', () => delegate.view());
+  for (const action of ['stop', 'pause', 'resume', 'merge', 'discard']) handle(`delegations:${action}`, (_e, id) => delegate[action](id));
+  for (const action of ['answer', 'approve']) handle(`delegations:${action}`, (_e, id, value) => delegate[action](id, value));
   handle('health:get', () => health(store.get().accounts, usage.skillUse(usageAccounts())));
   handle('sessions:open', (_e, id) => {
     const session = usage.sessions(usageAccounts()).find(s => s.id === id);
@@ -329,6 +337,16 @@ app.whenReady().then(async () => {
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
   });
   curator.start();
+  delegate = createDelegate({
+    accounts: () => store.get().accounts,
+    sessionsOf: () => usage.sessions(usageAccounts()),
+    tokensOf: ids => usage.tokensOf(ids),
+    onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
+    notify: (title, body) => announce([{ title, body }], 'delegation'),
+    isAllowed: r => (store.get().delegateAllow || []).includes(`${r.from.agent}:${r.kind}`),
+    remember: r => store.update({ delegateAllow: [...(store.get().delegateAllow || []), `${r.from.agent}:${r.kind}`] }),
+  });
+  delegate.start();
   sync.start();
   updater = createUpdater({ onChange: status => { if (win && !win.isDestroyed()) win.webContents.send('update', status); } });
   registerIpc();

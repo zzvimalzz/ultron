@@ -6,13 +6,14 @@ import * as accounts from './pages/accounts.js';
 import * as usage from './pages/usage.js';
 import * as forecast from './pages/forecast.js';
 import * as ultron from './pages/ultron.js';
+import * as delegation from './pages/delegation.js';
 import * as settings from './pages/settings.js';
 import * as editor from './pages/editor.js';
 import * as setup from './pages/setup.js';
 import { mountHandoff } from './pages/handoff.js';
 
-const PAGES = { accounts, usage, forecast, ultron, settings };
-const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'forecast', 4: 'ultron', ',': 'settings' };
+const PAGES = { accounts, usage, forecast, ultron, delegation, settings };
+const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'forecast', 4: 'ultron', 5: 'delegation', ',': 'settings' };
 // The forecast is cheap but not free, and only moves with the clock between events.
 const FORECAST_REFRESH_MS = 30000;
 let forecastAt = 0;
@@ -42,6 +43,7 @@ function show(page) {
   else if (page === 'settings') settings.load();
   else if (page === 'forecast') loadForecast();
   else if (page === 'ultron') ultron.load();
+  else if (page === 'delegation') delegation.load();
   else PAGES[page].render();
   placeThumbs($('.page.active'));
 }
@@ -74,6 +76,8 @@ async function refreshLive() {
   if (current === 'settings') settings.refreshSync();
   if (current === 'forecast' || Date.now() - forecastAt > FORECAST_REFRESH_MS) await loadForecast();
   if (current === 'ultron' && !modalOpen()) await ultron.load();
+  if (!modalOpen()) await delegation.load();
+  $('.nav-item[data-page="delegation"]').classList.toggle('alert', delegation.waiting());
   setup.refresh();
 }
 

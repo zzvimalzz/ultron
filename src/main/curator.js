@@ -142,7 +142,7 @@ function createCurator({ store, usage, accounts, eligible, vault, onChange }) {
     if (saved.day !== dayKey()) Object.assign(saved, { day: dayKey(), runs: 0 });
     if (saved.runs >= MAX_RUNS_PER_DAY) return;
     const now = Date.now();
-    const due = usage.sessions(accounts(), WEEK_MS).find(s => !s.parent && now - s.lastActivity > IDLE_MS && saved.done[s.id] !== s.lastActivity);
+    const due = usage.sessions(accounts(), WEEK_MS).find(s => !s.parent && !s.delegation && now - s.lastActivity > IDLE_MS && saved.done[s.id] !== s.lastActivity);
     const weekly = now - saved.lastWeekly > WEEK_MS || memory.pending(vault()).inbox.length >= INBOX_LIMIT;
     if (!due && !weekly) return;
     busy = true;

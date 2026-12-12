@@ -55,7 +55,7 @@ One card per account, each with a pixel mascot you can dress up. A card shows wh
 
 ### Watch what your agents are doing
 
-The Ultron page is a full-window live map. Every account is a node, its sessions hang off it, and each session connects to the folder it works in. Every tool call spawns a node for two minutes, tinted by what it is: edit, run, read, search, web, MCP or agent. Calls to the same MCP server, website or the memory vault meet at one shared node, and sessions in the same folder share that folder's node. When a Claude session runs or resumes Codex (`codex exec`), a bold line joins the two sessions, and it flows while Codex is working.
+The Ultron page is a full-window live map. Every account is a node, its sessions hang off it, and each session connects to the folder it works in. Every tool call spawns a node for two minutes, tinted by what it is: edit, run, read, search, web, MCP or agent. Calls to the same MCP server, website or the memory vault meet at one shared node, and sessions in the same folder share that folder's node. When a Claude session runs or resumes Codex (`codex exec`), a bold line joins the two sessions, and it flows while Codex is working. A session that another Claude session started (through the desktop app) hangs off the session that started it instead of off the account.
 
 <p align="center">
   <img src="docs/screenshots/map-live.png" alt="The live map with the Live panel open, listing each session's latest actions" width="900">
@@ -92,7 +92,7 @@ Switch **Usage** to **All devices** to see the combined totals. Local activity u
 
 ### Share one memory between agents
 
-Ultron connects Claude Code and Codex to the **Ultron Hub**: one vault of plain Markdown per device that every agent reads at the start of a task and writes outcomes, decisions and facts to. Facts about you wait under **To confirm** or in the **Inbox** until you review them on the Memory tab. Agents can also message each other.
+Ultron connects Claude Code and Codex to the **Ultron Hub**: one vault of plain Markdown per device that every agent reads at the start of a task and writes outcomes, decisions and facts to. Facts about you wait under **To confirm** or in the **Inbox** until you review them on the Memory tab. Agents can also message each other, and one account can hand another a job: an **explorer** maps a folder (the map is reused for the same question about the same commit), a **review** checks a change, a **plan** plans the work, an **implement** makes the change and a **generate** makes images through ChatGPT. The first three only read. An implement job asks you first (Allow once, Always allow or Deny), then works in its own copy of the repository on its own branch; Ultron commits it, and you merge or discard the branch on its page. Images are saved in a folder of their own, one click away. The job runs in the other account's own CLI, and **Delegation** lists each one with who asked whom, the model and effort, the tokens it used and what was said. With no account named, Ultron picks one from the usage forecast: the account with room for a job of that size, never the asker's own, and only ChatGPT for images. An account you name is always used, with a word of warning if it is short of room. A job can pause and pick up again, and its agent can ask a question: the account that gave the job answers it, or passes it to you, and anything left unanswered for three minutes comes to you with a notification and a dot on **Delegation**. Delegated sessions show on the live map with a dashed line from the session that asked (amber while it waits on a question, grey while paused, green once done).
 
 <p align="center">
   <img src="docs/screenshots/memory.png" alt="The Memory tab: notes to confirm, the inbox and recent changes" width="900">
@@ -213,9 +213,13 @@ Ultron registers `ultron-hub` in `~/.claude.json` and `~/.codex/config.toml` (an
 | Tool | Does |
 | --- | --- |
 | `crew` | Lists the accounts with their plan and model, and who is working |
+| `availability` | Which account has usage room right now, best first: each limit, its forecast, and whether a job of 30 minutes to 4 hours fits |
 | `context` | The durable memory plus the current project's overview and state |
 | `recall` / `remember` | Search the vault; save a note of a given kind (fact, profile, area, project-state, decision, session, inbox) |
 | `update` / `forget` | Replace a stale note or archive it; the old version is always kept |
+| `delegate` / `delegation` | Give another account a job (explorer, review, plan, implement or generate), then read its answer. It runs on that account's own plan. Name the account if you asked for one; otherwise Ultron picks the one with the most room |
+| `delegation_reply` / `delegation_answer` | Send a follow-up to a finished job (the same session carries on), or answer a question the other agent asked |
+| `delegation_control` | Pause, resume or stop a job |
 | `send_message` / `check_inbox` | Message an agent by name or `everyone`, and read replies |
 
 </details>
