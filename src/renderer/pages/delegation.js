@@ -2,7 +2,7 @@ import { $, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { markdown } from '../lib/markdown.js';
-import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openModal, options, pager, paginate, segmented, skeleton, tip, toast } from '../lib/ui.js';
+import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openDrawer, openModal, options, pager, paginate, segmented, skeleton, tip, toast } from '../lib/ui.js';
 import { api, accountById, state as app, toastError } from '../lib/state.js';
 
 const PAGE_SIZE = 12;
@@ -18,10 +18,43 @@ const isLive = r => LIVE.includes(r.state);
 const needsUser = r => (r.state === 'waiting' && r.question?.for === 'user') || r.approval === 'pending';
 const basename = file => file.split(/[\\/]/).pop();
 const finished = r => ['done', 'failed', 'stopped'].includes(r.state);
-// Shown behind the heading's question mark and, when nothing is running, under "All quiet".
-const HOW_TO = ['Open a chat on any account', 'Ask: “Delegate a review of this to ChatGPT”', 'Name no account and Ultron picks one'];
+// Under "All quiet" when nothing is running; HELP is behind the heading's question mark.
+const HOW_TO = ['Open a chat on Claude or ChatGPT', 'Ask in plain words: “Have ChatGPT review this”', 'Follow the job here'];
 const howTo = `<ol class="dg-how">${HOW_TO.map(step => `<li>${step}</li>`).join('')}</ol>`;
-const HEADING = `<h1>Delegation<span class="info-tip" data-tip="${esc(howTo)}" aria-label="How to delegate">${ICONS.help}</span></h1>`;
+// The help panel. `flow` is what the page then shows, as [label, tone] steps.
+const HOW_IT_WORKS = [
+  ['Ask in a chat', 'Open Claude or ChatGPT and describe the job in plain words.'],
+  ['Another account does it', 'Ultron hands the job to an account with room. It works on its own, so your chat stays free.'],
+  ['Follow it here', 'This page shows its progress and its answer. The answer also goes back to your chat.'],
+];
+const JOB_TYPES = [
+  { name: 'Explore', tag: ['Looks only', 'ok'], text: 'Reads your project and explains what is where and how it fits together.', say: 'Have ChatGPT explore how login works', flow: [['Working', 'work'], ['Done, with a summary', 'ok']] },
+  { name: 'Review', tag: ['Looks only', 'ok'], text: 'Reads code or a change and lists the problems, worst first.', say: 'Ask Claude 2 to review my latest changes' },
+  { name: 'Plan', tag: ['Looks only', 'ok'], text: 'Reads, then writes the steps, the risks and how to check it worked.', say: 'Have someone plan the move to the new database' },
+  { name: 'Implement', tag: ['Changes files', 'ask'], text: 'Makes the change in a separate copy of your project. Your own files stay as they are until you approve it and then merge it.', say: 'Delegate: add a dark mode switch', flow: [['Needs you', 'ask'], ['Working', 'work'], ['To merge', 'ok']] },
+  { name: 'Generate', tag: ['Makes images', 'work'], text: 'Creates pictures and saves them for you. Only ChatGPT can do this.', say: 'Have ChatGPT generate a logo for the app' },
+];
+const EXTRAS = [
+  { name: 'Check the work', text: 'Add this to a change. Ultron runs the project’s tests, and an account on another provider reviews it.', say: 'Implement this and verify it', flow: [['Working', 'work'], ['Tests passed', 'ok'], ['Review: OK', 'ok']] },
+  { name: 'Second opinion', text: 'Two providers review the same thing, then a third job combines what they found.', say: 'Review this with a second opinion', flow: [['Claude reviews', 'ok'], ['ChatGPT reviews', 'ok'], ['Combined', 'ok']] },
+  { name: 'Several at once', text: 'Up to four jobs in one request. Say “then” to make one wait for another’s answer.', say: 'Plan it, then implement the plan', flow: [['Plan done', 'ok'], ['Implement working', 'work']] },
+  { name: 'Wait for room', text: 'If every account has used its limit, the job waits and starts by itself when the first one is back.', say: 'Review this, and wait if nobody has room', flow: [['Queued, starts Mon 4:15 pm', 'idle']] },
+  { name: 'Set a spending cap', text: 'Ultron stops the jobs once they use more than you set.', say: 'Review this with a budget of 200k tokens', flow: [['Stopped: over 20k tokens', 'idle']] },
+];
+const CONTROLS = [
+  ['Allow or deny', 'Before a job changes any files it asks you here: Allow once, Always allow, or Deny.'],
+  ['Merge or discard', 'When it finishes, merge the changes into your project or throw them away.'],
+  ['Pause or stop', 'Open a running job and use the buttons at the top.'],
+  ['Answer questions', 'A job can ask you something. It shows under “Needs you”, and you answer there.'],
+];
+const WORDS = [
+  ['Delegator', 'The account you asked, which hands the job over.'],
+  ['Delegate', 'The account that does the job.'],
+  ['Team', 'Several jobs from one request, shown as one card.'],
+  ['Merge', 'Put finished changes into your project.'],
+  ['Token', 'A small piece of text an AI reads or writes. Usage limits count them.'],
+];
+const HEADING = `<h1>Delegation<button class="info-tip" data-help data-tip="What you can ask for" aria-label="What you can ask for">${ICONS.help}</button></h1>`;
 
 let root;
 let records = null;
@@ -194,7 +227,22 @@ function emptyState() {
   const [one, two] = app.config.accounts.slice(0, 2).map(a => ({ ...a, mascot: { ...a.mascot, eyes: 'sleepy' } }));
   const sleepers = one ? `<div class="dg-sleep">${mascotSVG(one, 56)}<span class="dg-zz">z</span><span class="dg-flat"></span>${two ? mascotSVG(two, 56) : ''}</div>` : '';
   return `<div class="dg-empty">${sleepers}<b>${view === 'active' ? 'All quiet' : 'No history yet'}</b>`
-    + `${view === 'active' ? howTo : '<span>Jobs move here after half an hour without activity.</span>'}</div>`;
+    + `${view === 'active' ? howTo + button('All features', { attrs: 'data-help' }) : '<span>Jobs move here after half an hour without activity.</span>'}</div>`;
+}
+
+function showHelp() {
+  const flow = steps => `<div class="dg-help-seen"><small>Example</small>${steps.map(([label, tone]) => `<span class="dg-status ${tone}"><i></i>${esc(label)}</span>`).join(ICONS.arrow)}</div>`;
+  const card = ({ name, tag, text, say, flow: steps }) => `<div class="dg-help-item"><div class="dg-help-top"><b>${esc(name)}</b>${tag ? `<span class="dg-status ${tag[1]}"><i></i>${esc(tag[0])}</span>` : ''}</div>`
+    + `<p>${esc(text)}</p><q>${esc(say)}</q>${steps ? flow(steps) : ''}</div>`;
+  const rows = (list, tag = 'ul') => `<${tag} class="dg-help-rows">${list.map(([name, text]) => `<li><b>${esc(name)}</b><span>${esc(text)}</span></li>`).join('')}</${tag}>`;
+  const part = (title, body) => `<section><h3>${esc(title)}</h3>${body}</section>`;
+  openDrawer(`<div class="dg-help"><p class="dg-help-lead">One AI hands a job to another. Just ask in a chat.</p>`
+    + part('How it works', rows(HOW_IT_WORKS, 'ol'))
+    + part('Kinds of job', JOB_TYPES.map(card).join(''))
+    + part('Make it better', EXTRAS.map(card).join(''))
+    + part('You stay in charge', rows(CONTROLS))
+    + part('Words you will see', rows(WORDS))
+    + '</div>', { title: 'How Delegation works' });
 }
 
 function listPage() {
@@ -400,6 +448,7 @@ export function mount(el) {
   draw();
   onSegment(root, 'dgview', value => { view = value; page = 0; draw(); });
   onPage(root, (_name, by) => { page += by; draw(); });
+  on(root, 'click', '[data-help]', showHelp);
   on(root, 'click', '[data-open]', job => show(job.dataset.open));
   on(root, 'keydown', '[data-open]', (job, e) => { if (e.key === 'Enter') show(job.dataset.open); });
   on(root, 'click', '[data-back]', btn => show(btn.dataset.back || null));

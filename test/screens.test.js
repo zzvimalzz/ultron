@@ -29,6 +29,7 @@ const STEPS = [
     step(tab, count('#page-ultron *:not(.skeleton)')),
   ]),
   step('skill', `${click('[data-page="settings"]')} ${click('[data-skill-new]')} ${count('#modal textarea')}`),
+  step('help', `${click('[data-page="delegation"]')} ${click('#page-delegation [data-help]')} ${count('#drawer .dg-help-item')}`),
 ];
 
 test('every screen opens without an error', async t => {
