@@ -76,7 +76,7 @@ Usage comes from the sessions stored on this PC. Chat in the apps isn't stored l
 
 ### Delegation
 
-An agent can hand a job to another account through the hub. A job runs in that account's own CLI, on its own plan. **Implement** jobs ask first and work in a separate copy of the repository on their own branch, so you decide what gets merged. The page shows who asked whom, the model, the tokens, and everything that was said. Jobs can be paused, stopped or answered from here.
+An agent can hand a job to another account through the hub. A job runs in that account's own CLI, on its own plan. It can start up to four at once as a team, and a job can wait for the answers of others, so plan → review runs on its own. An implement job's tests run on its copy and failing ones go back to the delegate, and it can also be checked by a review from another provider before you merge. With no account named, Ultron picks the one with room whose jobs of that kind have gone best. Each answer comes with a one-line summary, how sure the delegate is and what it could not check, and a request can carry a token budget that stops it when passed. A job can wait for the next limit reset instead of being refused, and a review can get a second opinion from another provider. **Implement** jobs ask first and work in a separate copy of the repository on their own branch, so you decide what gets merged. The page shows who asked whom, the model, the tokens, and everything that was said. Jobs can be paused, stopped or answered from here.
 
 <p align="center">
   <img src="docs/screenshots/delegation.png" alt="The Delegation page: a job waiting for permission, running jobs and finished ones" width="49%">

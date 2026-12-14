@@ -19,12 +19,22 @@ const MIN_FINAL_PERCENT = 8;
 const BLEND = 0.35;
 
 const blend = (old, value) => (old ? old * (1 - BLEND) + value * BLEND : value);
+// How far a forecast was from where the window ended, in points.
+const missOf = (predicted, final) => Math.abs(Math.min(100, predicted) - Math.min(100, final));
+
+// The middle miss of the finished windows: one unusual window doesn't move it the way it moves a recent average.
+function typicalMiss(history) {
+  const misses = history.filter(h => h.predicted !== null).map(h => missOf(h.predicted, h.final)).sort((a, b) => a - b);
+  return misses.length ? (misses[(misses.length - 1) >> 1] + misses[misses.length >> 1]) / 2 : null;
+}
 
 // Learns from every finished window: how many tokens one percent is worth, and how far its forecast was off.
 // `hourly(since)` gives each account's hourly load; the state file keeps what was learned between runs.
 function createForecast({ file, hourly, stretches }) {
   let state = { v: 1, windows: {}, alerts: {} };
   try { state = { ...state, ...JSON.parse(fs.readFileSync(file, 'utf8')) }; } catch { /* first run */ }
+  // Versions up to 1.0.5 could record a window twice when its reset time moved; the later copy is dropped.
+  for (const slot of Object.values(state.windows)) slot.history = slot.history.filter((h, i, all) => !i || h.end - all[i - 1].end > SAME_WINDOW_MS);
   let dirty = false;
   let cache = null;
 
@@ -48,14 +58,14 @@ function createForecast({ file, hourly, stretches }) {
     if (tokens <= 0) return;
     slot.calib = { k: blend(slot.calib?.k, tokens / c.last), n: (slot.calib?.n || 0) + 1 };
     if (c.predicted !== null) {
-      const miss = Math.abs(Math.min(100, c.predicted) - Math.min(100, c.last));
-      slot.error = { value: blend(slot.error?.value, miss), n: (slot.error?.n || 0) + 1 };
+      slot.error = { value: blend(slot.error?.value, missOf(c.predicted, c.last)), n: (slot.error?.n || 0) + 1 };
     }
     slot.history = [...slot.history, { end: c.end, final: c.last, predicted: c.predicted, tokens }].slice(-KEEP_WINDOWS);
   }
 
   function track(slot, w, checkedAt, load, now) {
-    if (slot.cycle && (slot.cycle.end <= now || (w.resetsAt && Math.abs(w.resetsAt - slot.cycle.end) > SAME_WINDOW_MS))) finish(slot, load, now);
+    // A window is only over once a later reset could no longer be the same one, or it would be counted again.
+    if (slot.cycle && (slot.cycle.end + SAME_WINDOW_MS <= now || (w.resetsAt && Math.abs(w.resetsAt - slot.cycle.end) > SAME_WINDOW_MS))) finish(slot, load, now);
     if (!slot.cycle && w.resetsAt > now) {
       slot.cycle = { start: w.resetsAt - w.minutes * 60000, end: w.resetsAt, last: w.percent, lastAt: checkedAt, predicted: null };
       dirty = true;
@@ -88,7 +98,7 @@ function createForecast({ file, hourly, stretches }) {
         const f = forecastWindow({ window: w, load, profile, calib: slot.calib, error: slot.error, now });
         checkpoint(slot, f, now);
         const used = w.resetsAt > now ? usedBetween(load, w.resetsAt - w.minutes * 60000, now, now) : 0;
-        return { minutes: w.minutes, ...f, used, learned: { cycles: slot.history.length, error: slot.error?.value ?? null, k: slot.calib?.k || 0 } };
+        return { minutes: w.minutes, ...f, used, learned: { cycles: slot.history.length, miss: typicalMiss(slot.history), k: slot.calib?.k || 0 } };
       });
       const lastHour = startOfBucket(now, 'hour');
       const recent = Array.from({ length: 24 }, (_, i) => load.get(lastHour - (23 - i) * HOUR) || 0);

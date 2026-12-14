@@ -161,13 +161,16 @@ function weekCard() {
     <div class="chart" id="fcWeek"></div></div>`;
 }
 
+const MISS_NOTE = 'Ultron writes each forecast down 40% of the way through a window and compares it with where the window ended. '
+  + 'Half of them missed by less than this. Later in a window the forecast is closer.';
+
 function learningCard() {
-  const miss = w => (w.learned.error === null ? '—' : `±${Math.round(w.learned.error)} pts`);
+  const miss = w => (w.learned.miss === null ? '—' : `±${Math.round(w.learned.miss)} pts`);
   const body = rows().filter(r => r.entry).flatMap(({ account, entry }) => entry.windows.map((w, i) => `<tr><td class="name">${i ? '' : esc(account.name)}</td><td>${windowName(w.minutes)}</td>`
     + `<td class="r">${w.learned.cycles}</td><td class="r">${miss(w)}</td><td class="r muted">${w.learned.k ? fmt.tokens(w.learned.k) : '—'}</td></tr>`)).join('');
   return `<div class="card">
     <div class="card-head"><h2>How it learns</h2></div>
-    <table class="list"><thead><tr><th>Account</th><th>Window</th><th class="r">Windows learned</th><th class="r">Typical miss</th><th class="r">Tokens per 1%</th></tr></thead><tbody>${body}</tbody></table>
+    <table class="list"><thead><tr><th>Account</th><th>Window</th><th class="r">Windows learned</th><th class="r" data-tip="${tip(MISS_NOTE)}">Typical miss at 40%</th><th class="r">Tokens per 1%</th></tr></thead><tbody>${body}</tbody></table>
   </div>`;
 }
 

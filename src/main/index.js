@@ -362,7 +362,7 @@ app.whenReady().then(async () => {
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
     notify: (title, body) => announce([{ title, body }], 'delegation'),
     isAllowed: r => (store.get().delegateAllow || []).includes(`${r.from.agent}:${r.kind}`),
-    remember: r => store.update({ delegateAllow: [...(store.get().delegateAllow || []), `${r.from.agent}:${r.kind}`] }),
+    remember: r => store.update({ delegateAllow: [...new Set([...(store.get().delegateAllow || []), `${r.from.agent}:${r.kind}`])] }),
   });
   delegate.start();
   sync.start();

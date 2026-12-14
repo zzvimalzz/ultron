@@ -491,3 +491,312 @@ process.stdin.on('end', () => {
   assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), /sandbox_mode=workspace-write/);
   assert.match(made.result, /Made it\.\n\nSaved:\n.*sky\.png/);
 });
+
+test('one request starts a team: each account gets a job before any gets two, and a bad job starts none', async () => {
+  const agent = (id, name) => ({ id, name, provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1'), agent('c2', 'Claude 2'), agent('c3', 'Claude 3')] }));
+  fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({
+    updatedAt: Date.now(), accounts: [['c2', 'go'], ['c3', 'tight']].map(([id, verdict]) => ({ id, name: id, head: id, lines: [], verdicts: { 0.5: verdict, 1: verdict, 2: verdict, 4: verdict } })),
+  }));
+  const caller = hub('c1');
+  const before = store.list().length;
+  try {
+    const bad = await caller.tool('delegate', { jobs: [{ kind: 'review', task: 'Check it' }, { kind: 'paint', task: 'x' }] });
+    assert.match(text(bad), /Unknown kind/);
+    assert.match(text(await caller.tool('delegate', { jobs: [{ task: 'x' }] })), /needs a kind/);
+    assert.match(text(await caller.tool('delegate', { jobs: [{ kind: 'review', task: 'a', after: '1' }] })), /listed before this one/);
+    assert.strictEqual(store.list().length, before);
+
+    const started = text(await caller.tool('delegate', { jobs: [{ kind: 'plan', task: 'Plan it' }, { kind: 'review', task: 'Check the plan', after: '1' }, { kind: 'review', task: 'Check it', to: 'Claude 2' }] }));
+    const [, group] = /Started team (g-[0-9a-f]{6})/.exec(started);
+    const team = store.team(group);
+    assert.deepStrictEqual(team.map(r => r.to), ['c3', 'c2', 'c2'], 'Claude 2 was named for one, so Claude 3 gets one before Claude 2 gets another');
+    assert.deepStrictEqual(team.map(r => r.after), [[], [team[0].id], []]);
+    assert.match(started, new RegExp(`${team[1].id}: Review by Claude 2 .*, after ${team[0].id}`));
+    assert.match(text(await caller.tool('delegation', { id: team[1].id })), new RegExp(`Starts once ${team[0].id} is done`));
+
+    const changed = { kind: 'implement', result: 'Added it.', commit: 'abc', base: 'b1', branch: 'ultron/d-x' };
+    assert.match(store.briefOf(team[1], 'Claude 1', [{ name: 'Claude 2', record: changed }]), /git diff b1 ultron\/d-x/);
+
+    for (const r of team) store.update(r.id, () => ({ state: 'done', result: `Answer of seat ${r.seat}.`, endedAt: Date.now() }));
+    assert.match(text(await caller.tool('delegation', { id: group, wait: true })), /Answer of seat 1\.[\s\S]*Answer of seat 2\.[\s\S]*Answer of seat 3\./);
+    assert.ok(store.team(group).every(r => r.told));
+  } finally { caller.stop(); }
+});
+
+runnable('a job that comes after another waits for it and is given its answer; a team asks approval once', async () => {
+  const bin = path.join(home, 'bin-after');
+  const claudeHome = path.join(home, 'claude-home-after');
+  for (const dir of [bin, claudeHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  fakeCli(bin, 'claude', 'more > "%~dp0prompt.txt"\r\necho {"result":"Step one, then two.","is_error":false}\r\n');
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+  const notes = [];
+  const runner = createDelegate({
+    accounts: () => [{ id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: title => notes.push(title),
+    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false,
+  });
+  const ask = (kind, extra = {}) => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: project }, to: 'c1', kind, task: 'Look at it', folder: project, ...extra });
+  const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
+
+  const group = store.newTeam();
+  const plan = ask('plan', { group, seat: 1 });
+  const review = ask('review', { group, seat: 2, after: plan.id });
+  runner.tick();
+  assert.deepStrictEqual([store.get(plan.id).state, store.get(review.id).state], ['working', 'queued'], 'it waits its turn');
+  await finished(plan.id);
+  assert.match(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8'), /Others on the same team have these jobs[\s\S]*- Claude 1, review: Look at it/, 'a team member is told what the others do');
+  runner.tick();
+  const done = await finished(review.id);
+  assert.match(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8'), /Claude 1 did a plan job before yours\.[\s\S]*Step one, then two\./);
+  assert.ok(done.thread.some(m => m.type === 'note' && m.text === "Given Claude 1's plan answer"));
+
+  for (const r of store.team(group)) store.update(r.id, () => ({ endedAt: Date.now() - 20000 }));
+  runner.tick();
+  assert.deepStrictEqual(notes.splice(0), ['Your team of 2 finished'], 'a team is announced once');
+
+  const broken = ask('plan');
+  store.update(broken.id, () => ({ state: 'failed', finishNotified: true }));
+  const stuck = ask('review', { after: broken.id });
+  runner.tick();
+  assert.deepStrictEqual([store.get(stuck.id).state, store.get(stuck.id).error], ['failed', 'A job it waited for did not finish']);
+
+  const [one, two] = [ask('plan'), ask('plan')];
+  const last = ask('review', { after: [one.id, two.id] });
+  runner.tick();
+  assert.strictEqual(store.get(last.id).state, 'queued', 'it waits for both');
+  await Promise.all([finished(one.id), finished(two.id)]);
+  runner.tick();
+  await finished(last.id);
+  assert.match(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8'), /did a plan job before yours[\s\S]*did a plan job before yours/);
+  assert.ok(store.get(last.id).thread.some(m => m.type === 'note' && m.text === "Given Claude 1's plan answer and Claude 1's plan answer"));
+
+  const writers = store.newTeam();
+  const jobs = [1, 2].map(seat => ask('implement', { group: writers, seat }));
+  runner.tick();
+  assert.deepStrictEqual(notes.filter(n => /approval/.test(n)), ['Claude 1 needs your approval']);
+  runner.approve(jobs[0].id, 'deny');
+  assert.deepStrictEqual(jobs.map(j => store.get(j.id).approval), ['denied', 'denied'], 'one answer covers the team');
+});
+
+test('one job can come after several, and verify adds a review from another provider', async () => {
+  const { repo } = makeRepo('hub-verify');
+  const agent = (id, name, provider) => ({ id, name, provider, tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1', 'claude'), agent('c2', 'Claude 2', 'claude'), agent('g1', 'ChatGPT', 'chatgpt')] }));
+  fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({
+    updatedAt: Date.now(), accounts: [['c2', 'go'], ['g1', 'tight']].map(([id, verdict]) => ({ id, name: id, head: id, lines: [], verdicts: { 0.5: verdict, 1: verdict, 2: verdict, 4: verdict } })),
+  }));
+  const caller = hub('c1');
+  const refused = async args => { const reply = await caller.tool('delegate', args); assert.ok(reply.isError); return text(reply); };
+  try {
+    assert.match(await refused({ kind: 'review', task: 'x', verify: true }), /verify only applies to an implement job/);
+    assert.match(await refused({ jobs: [{ kind: 'implement', task: 'Add it', folder: repo, verify: true }, ...[1, 2, 3].map(n => ({ kind: 'plan', task: `Plan ${n}` }))] }), /verify and second_opinion add jobs/);
+
+    const started = text(await caller.tool('delegate', { to: 'Claude 2', kind: 'implement', task: 'Add it', folder: repo, verify: true }));
+    const [change, check] = store.team(/Started team (g-[0-9a-f]{6})/.exec(started)[1]);
+    assert.deepStrictEqual([check.kind, check.to, check.after, check.folder], ['review', 'g1', [change.id], repo], 'the review is on the other provider although Claude 2 has more room');
+    assert.match(check.thread[0].text, /Verdict: OK/);
+    assert.match(started, new RegExp(`${check.id}: Review by ChatGPT .*, after ${change.id}`));
+
+    const fan = text(await caller.tool('delegate', { jobs: [{ kind: 'plan', task: 'A' }, { kind: 'plan', task: 'B' }, { kind: 'review', task: 'Combine them', after: ['1', '2'] }] }));
+    const [a, b, last] = store.team(/Started team (g-[0-9a-f]{6})/.exec(fan)[1]);
+    assert.deepStrictEqual(last.after, [a.id, b.id]);
+    assert.match(fan, new RegExp(`after ${a.id} and ${b.id}`));
+    assert.match(text(await caller.tool('delegation', { id: last.id })), new RegExp(`Starts once ${a.id} and ${b.id} are done`));
+
+    assert.match(await refused({ kind: 'plan', task: 'x', second_opinion: true }), /second_opinion only applies to a review job/);
+    assert.match(await refused({ jobs: [{ kind: 'review', task: 'x', second_opinion: true }, { kind: 'plan', task: 'y' }, { kind: 'plan', task: 'z' }] }), /verify and second_opinion add jobs/);
+    const opinion = text(await caller.tool('delegate', { kind: 'review', task: 'Check it', second_opinion: true }));
+    const [first, second, combined] = store.team(/Started team (g-[0-9a-f]{6})/.exec(opinion)[1]);
+    assert.deepStrictEqual([first.to, second.to, combined.to], ['c2', 'g1', 'c2'], 'the second look is on the other provider');
+    assert.deepStrictEqual([first.task, second.task, combined.after], [undefined, undefined, [first.id, second.id]]);
+    assert.deepStrictEqual([first.thread[0].text, second.thread[0].text], ['Check it', 'Check it']);
+    assert.match(combined.thread[0].text, /Two reviews of the same thing are given above/);
+    assert.match(await refused({ kind: 'review', task: 'x', budget: -5 }), /budget is a number of tokens/);
+    await caller.tool('delegate', { kind: 'plan', task: 'Budgeted job', budget: 50000 });
+    assert.strictEqual(store.list().find(r => r.title === 'Budgeted job').budget, 50000);
+  } finally { caller.stop(); }
+});
+
+runnable('failing tests go back to the delegate, up to twice, and a script the delegate changed is not run', async () => {
+  const bin = path.join(home, 'bin-gate');
+  const claudeHome = path.join(home, 'claude-home-gate');
+  for (const dir of [bin, claudeHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  // The first run writes a bad file; a run that finds the file already there writes a good one.
+  fakeCli(bin, 'claude', 'more > "%~dp0prompt.txt"\r\necho run>> "%~dp0runs.txt"\r\nif exist "%~dp0stubborn" (echo bad> "%CD%\\feature.txt") else if exist "%CD%\\feature.txt" (echo good> "%CD%\\feature.txt") else (echo bad> "%CD%\\feature.txt")\r\n'
+    + 'if exist "%~dp0rewrite" echo {"scripts":{"test":"node -e 1"}}> "%CD%\\package.json"\r\necho {"result":"Done.","is_error":false}\r\n');
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+  const { repo, git } = makeRepo('gate-repo');
+  fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({ scripts: { test: 'node check.js' } }));
+  fs.writeFileSync(path.join(repo, 'check.js'), "const text = require('fs').readFileSync('feature.txt', 'utf8').trim();\nif (text !== 'good') { console.error(`expected good, got ${text}`); process.exit(1); }\n");
+  git('add', '.');
+  git('commit', '-q', '-m', 'tests');
+  const runner = createDelegate({
+    accounts: () => [{ id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: () => {},
+    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => true,
+  });
+  const run = async () => {
+    const job = store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to: 'c1', kind: 'implement', task: 'Add the feature file', folder: repo });
+    const end = () => until(() => ['done', 'failed', 'stopped'].includes(store.get(job.id).state) && store.get(job.id), 60000);
+    runner.tick();
+    // A fix round puts the job back in the queue, so it is started again until it ends.
+    for (let n = 0; n < 40 && !['done', 'failed'].includes(store.get(job.id).state); n++) { await new Promise(resolve => setTimeout(resolve, 250)); runner.tick(); }
+    return end();
+  };
+  const runs = () => fs.readFileSync(path.join(bin, 'runs.txt'), 'utf8').trim().split('\n').length;
+
+  const fixed = await run();
+  assert.deepStrictEqual([fixed.state, fixed.tests, runs()], ['done', { ok: true, fixes: 1 }, 2]);
+  assert.match(fixed.result, /Tests: passed/);
+  assert.match(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8'), /Ultron followed up:[\s\S]*tests fail[\s\S]*expected good, got bad/);
+  assert.ok(fixed.thread.some(m => m.from === 'ultron' && m.type === 'reply'));
+  runner.discard(fixed.id);
+
+  fs.rmSync(path.join(bin, 'runs.txt'));
+  fs.writeFileSync(path.join(bin, 'stubborn'), '');
+  const stuck = await run();
+  assert.deepStrictEqual([stuck.state, stuck.tests, runs()], ['done', { ok: false, fixes: 2 }, 3], 'two fix rounds, then it is called done with the tests failing');
+  assert.match(stuck.result, /Tests: still failing after 2 fixes:[\s\S]*expected good, got bad/);
+  runner.discard(stuck.id);
+  fs.rmSync(path.join(bin, 'stubborn'));
+
+  fs.writeFileSync(path.join(bin, 'rewrite'), '');
+  const changed = await run();
+  assert.deepStrictEqual([changed.state, changed.tests], ['done', null]);
+  assert.match(changed.result, /Tests: not run, because the delegate changed the test script/);
+  runner.discard(changed.id);
+});
+
+test('how jobs went this month tells apart accounts with the same room, and is shown in crew', async () => {
+  const results = require('../src/hub/results');
+  const now = Date.now();
+  const rows = [
+    { to: 'a', kind: 'review', state: 'done', startedAt: now - 300000, endedAt: now - 120000 },
+    { to: 'a', kind: 'review', state: 'failed' },
+    { to: 'a', kind: 'review', state: 'failed', approval: 'denied' },
+    { to: 'a', kind: 'review', state: 'working' },
+    { to: 'a', kind: 'review', state: 'done', cached: true },
+    { to: 'a', kind: 'implement', state: 'done', worktree: 'w', commit: 'abc', merged: 'merged' },
+    { to: 'a', kind: 'implement', state: 'done', worktree: 'w', commit: 'abc', merged: 'discarded' },
+    { to: 'a', kind: 'implement', state: 'done', worktree: 'w', commit: 'abc' },
+    { to: 'a', kind: 'plan', state: 'done', tests: null },
+    { to: 'a', kind: 'plan', state: 'done', endedAt: now - 40 * 24 * 3600 * 1000 },
+  ].map(r => ({ createdAt: now - 400000, ...r }));
+  const { a } = results.tally(rows);
+  assert.deepStrictEqual([a.review.ok, a.review.n, a.review.ms], [1, 2, [180000]]);
+  assert.deepStrictEqual([a.implement.ok, a.implement.n], [1, 2], 'a change still waiting to be merged says nothing yet');
+  assert.deepStrictEqual([a.plan.n], [1], 'a job from before this month is left out');
+  assert.strictEqual(results.summary(a.review ? { review: a.review } : {}), 'review 1/2 (median 3 min)');
+  assert.ok(results.rate({ ok: 3, n: 3 }) > results.rate(undefined) && results.rate(undefined) > results.rate({ ok: 0, n: 3 }));
+
+  const agent = id => ({ id, name: id.toUpperCase(), provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1'), agent('r2'), agent('r3')] }));
+  fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({
+    updatedAt: Date.now(), accounts: ['r2', 'r3'].map(id => ({ id, name: id, head: id, lines: [], verdicts: { 0.5: 'go', 1: 'go', 2: 'go', 4: 'go' } })),
+  }));
+  const caller = hub('c1');
+  try {
+    const pick = async () => text(await caller.tool('delegate', { kind: 'review', task: 'Check it' }));
+    assert.match(await pick(), /Started d-[0-9a-f]{6}: Review by R2 /, 'with no record, the first one with room');
+    const give = (to, state) => store.update(store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to, kind: 'review', task: 'x', folder: project }).id, () => ({ state, endedAt: Date.now() }));
+    for (const state of ['failed', 'failed', 'done']) give('r2', state);
+    for (const state of ['done', 'done', 'done']) give('r3', state);
+    assert.match(await pick(), /Review by R3 .*Picked R3: it has room for a 0\.5 h job, and 3 of 3 review jobs this month went well/);
+    assert.match(text(await caller.tool('crew')), /R3: .*\n.*\n {4}jobs that went well this month: review 3\/3/);
+  } finally { caller.stop(); }
+});
+
+test('an answer ends with a RESULT line that becomes the job\'s report, and the next job is told its doubts', () => {
+  const line = JSON.stringify({ summary: 'S'.repeat(300), confidence: 'sure', files: ['a.js', '', 'b.js'], open: ['the build'] });
+  const parsed = store.splitReport(`The answer.\n\nRESULT ${line}`);
+  assert.strictEqual(parsed.text, 'The answer.');
+  assert.deepStrictEqual([parsed.report.summary.length, parsed.report.confidence, parsed.report.files, parsed.report.open], [200, '', ['a.js', 'b.js'], ['the build']]);
+  assert.deepStrictEqual(store.splitReport('No line.'), { text: 'No line.', report: null });
+  assert.deepStrictEqual(store.splitReport('Broken.\nRESULT {oops}'), { text: 'Broken.\nRESULT {oops}', report: null });
+
+  const earlier = { name: 'Claude 2', record: { kind: 'plan', result: 'Do it.', report: { confidence: 'low', open: ['the build'], files: [] } } };
+  const brief = store.briefOf({ kind: 'review', folder: project, thread: [{ type: 'brief', text: 'Check it' }] }, 'Claude 1', [earlier]);
+  assert.match(brief, /Do it\.\nIt rated its own answer low confidence\. It could not check: the build\./);
+  assert.match(brief, /RESULT and this JSON/);
+});
+
+runnable('the report the delegate gives is kept on the job and read back through the hub', async () => {
+  const bin = path.join(home, 'bin-report');
+  const claudeHome = path.join(home, 'claude-home-report');
+  for (const dir of [bin, claudeHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  fakeCli(bin, 'claude', 'more > nul\r\necho {"result":"Looks fine.\\nRESULT {\\"summary\\":\\"All fine\\",\\"confidence\\":\\"high\\",\\"files\\":[\\"a.js\\"],\\"open\\":[\\"load\\"]}","is_error":false}\r\n');
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+  const agent = (id, name) => ({ id, name, provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1'), agent('c2', 'Claude 2')] }));
+  const runner = createDelegate({
+    accounts: () => [{ id: 'c2', name: 'Claude 2', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: () => {},
+    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false,
+  });
+  const job = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Check it', folder: project });
+  runner.tick();
+  const done = await until(() => store.get(job.id).state === 'done' && store.get(job.id));
+  assert.strictEqual(done.result, 'Looks fine.');
+  assert.deepStrictEqual(done.report, { summary: 'All fine', confidence: 'high', files: ['a.js'], open: ['load'] });
+  const caller = hub('c1');
+  try {
+    assert.match(text(await caller.tool('delegation', { id: job.id })), /Looks fine\.\n\nConfidence: high · Files: a\.js · Not checked: load/);
+    assert.match(text(await caller.tool('delegation')), new RegExp(`${job.id} · Review by Claude 2 .* · done — All fine`));
+  } finally { caller.stop(); }
+});
+
+test('a request that passes its token budget is stopped, and one without a budget is left alone', () => {
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+  const runner = createDelegate({
+    accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [],
+    tokensOf: ids => Object.fromEntries(ids.map(id => [id, 6000])), isAllowed: () => false,
+  });
+  const ask = extra => {
+    const record = store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: project }, to: 'c1', kind: 'review', task: 'Look', folder: project, ...extra });
+    store.update(record.id, () => ({ state: 'held', sessionId: `s-${record.id}` }));
+    return record;
+  };
+  const group = store.newTeam();
+  const team = [1, 2].map(seat => ask({ group, seat, budget: 10000 }));
+  const free = ask({});
+  runner.tick();
+  runner.tick();
+  assert.deepStrictEqual(team.map(r => store.get(r.id).state), ['stopped', 'stopped']);
+  assert.match(store.get(team[0].id).stopReason, /used 12k tokens, over the 10k set for them/);
+  assert.strictEqual(store.get(free.id).state, 'held');
+});
+
+test('a job that finds no account with room waits for the one that is back soonest, when asked to', async () => {
+  const agent = id => ({ id, name: id.toUpperCase(), provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1'), agent('w2'), agent('w3')] }));
+  const soon = Date.now() + 2 * 3600 * 1000;
+  fs.writeFileSync(path.join(home, '.ultron', 'availability.json'), JSON.stringify({
+    updatedAt: Date.now(), accounts: [['w2', 5], ['w3', 2]].map(([id, hours]) => ({
+      id, name: id, head: id, lines: [], verdicts: { 0.5: 'wait', 1: 'wait', 2: 'wait', 4: 'wait' }, backs: { 0.5: Date.now() + hours * 3600 * 1000, 1: soon, 2: soon, 4: soon },
+    })),
+  }));
+  const caller = hub('c1');
+  try {
+    const refused = await caller.tool('delegate', { kind: 'review', task: 'Check it' });
+    assert.ok(refused.isError);
+    assert.match(text(refused), /should wait for its limit to reset.* Pass defer: true/);
+    const started = text(await caller.tool('delegate', { kind: 'review', task: 'Check it later', defer: true }));
+    assert.match(started, /Picked W3: no account has room now, and W3 is back .*It is queued and starts /);
+    const job = store.list().find(r => r.title === 'Check it later');
+    assert.deepStrictEqual([job.to, job.state], ['w3', 'queued']);
+    assert.ok(job.notBefore > Date.now() && job.notBefore < Date.now() + 2.1 * 3600 * 1000);
+    assert.match(text(await caller.tool('delegation', { id: job.id })), /Waits for its limit to reset: it starts /);
+
+    for (const r of store.list()) if (r.id !== job.id) store.update(r.id, () => ({ state: 'stopped' }));
+    const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false });
+    runner.tick();
+    assert.strictEqual(store.get(job.id).state, 'queued', 'it is not started before its time');
+    store.update(job.id, () => ({ notBefore: Date.now() - 1000 }));
+    runner.tick();
+    assert.strictEqual(store.get(job.id).error, 'Not signed in', 'at its time it is started like any other');
+  } finally { caller.stop(); }
+});

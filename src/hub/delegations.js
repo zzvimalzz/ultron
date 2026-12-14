@@ -21,6 +21,8 @@ const ESCALATE_MS = 3 * 60 * 1000;
 // How long a delegate waits for an answer before it carries on without one.
 const ANSWER_WAIT_MS = 15 * 60 * 1000;
 const MAX_OPTIONS = 6;
+// The most jobs one request can start together.
+const MAX_JOBS = 4;
 
 // `hours` is how long a job of the kind usually runs, which the forecast's job lengths answer for (0.5, 1, 2 or 4).
 const KINDS = {
@@ -50,13 +52,19 @@ const KINDS = {
 
 const file = id => path.join(DIR, `${id}.json`);
 
+// Records written before a job could wait for several others have no `after`, or a single one.
+const read = target => {
+  const record = readJson(target, null);
+  return record && { ...record, after: [].concat(record.after || []) };
+};
+
 function get(id) {
-  return ID.test(id) ? readJson(file(id), null) : null;
+  return ID.test(id) ? read(file(id)) : null;
 }
 
 function list() {
   try {
-    return fs.readdirSync(DIR).filter(name => name.endsWith('.json')).map(name => readJson(path.join(DIR, name), null)).filter(Boolean);
+    return fs.readdirSync(DIR).filter(name => name.endsWith('.json')).map(name => read(path.join(DIR, name))).filter(Boolean);
   } catch {
     return [];
   }
@@ -69,11 +77,18 @@ const titleOf = task => {
   return `${cut.slice(0, cut.lastIndexOf(' ') > TITLE_CHARS / 2 ? cut.lastIndexOf(' ') : TITLE_CHARS - 1)}…`;
 };
 
-// `from` names the caller: { agent, provider, cwd }.
-function create({ from, to, kind, task, folder, model, effort, cacheKey, picked }) {
-  const id = `d-${crypto.randomBytes(3).toString('hex')}`;
+const newId = prefix => `${prefix}-${crypto.randomBytes(3).toString('hex')}`;
+const newTeam = () => newId('g');
+// The jobs started together, in the order they were asked for.
+const team = group => list().filter(r => r.group === group).sort((a, b) => a.seat - b.seat);
+
+// `from` names the caller: { agent, provider, cwd }. Jobs started together share `group` and keep their `seat` in it;
+// `after` lists the jobs this one waits for; `budget` is the most tokens its team's delegates may use (0: no limit); `notBefore` is when a deferred job may start.
+function create({ from, to, kind, task, folder, model, effort, cacheKey, picked, group, seat, after, budget, notBefore }) {
+  const id = newId('d');
   const record = {
     id, createdAt: Date.now(), from, to, kind, title: titleOf(task), folder, model: model || '', effort: effort || '', cacheKey: cacheKey || '', picked: picked || '',
+    group: group || '', seat: seat || 0, after: [].concat(after || []), budget: budget || 0, notBefore: notBefore || 0,
     state: 'queued', sessionId: null, error: '', result: '', resultFile: '', question: null, told: false, stop: false, hold: false,
     approval: KINDS[kind].approval ? 'pending' : null, notified: false,
     thread: [{ t: Date.now(), from: 'caller', type: 'brief', text: task }],
@@ -161,20 +176,47 @@ function callerOf(sessions, record) {
     .sort((a, b) => b.lastActivity - a.lastActivity)[0] || null;
 }
 
-const tailOf = kind => `Answer in plain text, at most ${KINDS[kind].words} words. Name files by path. Say what you could not check.`;
+const tailOf = kind => `Answer in plain text, at most ${KINDS[kind].words} words. Name files by path. Say what you could not check. Then end with one last line: RESULT and this JSON, filled in: {"summary":"one sentence","confidence":"high, medium or low","files":["paths you name"],"open":["what you could not check"]}`;
+
+// The delegate ends its answer with one RESULT line of JSON. The answer is what comes before it; a missing or broken line
+// leaves the answer as it was.
+const REPORT = /\n*RESULT (\{.*\})\s*$/;
+const clip = (value, chars) => String(value || '').slice(0, chars);
+const clipped = (value, max) => (Array.isArray(value) ? value.slice(0, max).map(item => clip(item, 200)).filter(Boolean) : []);
+function splitReport(answer) {
+  const found = REPORT.exec(answer);
+  if (!found) return { text: answer, report: null };
+  try {
+    const { summary, confidence, files, open } = JSON.parse(found[1]);
+    return { text: answer.slice(0, found.index).trim(), report: { summary: clip(summary, 200), confidence: ['high', 'medium', 'low'].includes(confidence) ? confidence : '', files: clipped(files, 20), open: clipped(open, 5) } };
+  } catch {
+    return { text: answer, report: null };
+  }
+}
 const ASKING = 'If you need a decision or a fact you cannot find in the files, call the ask tool once: for "delegator" if the one who asked would know, or "user" if only the person can decide. Do not ask what you can look up.';
 
-// What the delegate reads. The caller's own conversation is never included, only the task it wrote.
-function briefOf(record, callerName) {
+// What the delegate reads. The caller's own conversation is never included: only the task it wrote, what the jobs this one
+// comes after answered, and what the rest of its team is doing. `earlier` and `mates` are lists of { name, record }.
+function briefOf(record, callerName, earlier = [], mates = []) {
   const { brief, write } = KINDS[record.kind];
   const task = record.thread.find(m => m.type === 'brief').text;
   const rule = write ? 'Change files only in your folder.' : 'You are read-only: do not change, create or delete any file.';
-  return [`${callerName} asked you for this. ${rule}`, brief, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ASKING, tailOf(record.kind)].join('\n\n');
+  const before = earlier.map(({ name, record: { kind, result, report, commit, merged, base, branch } }) => {
+    // Changes still on their branch are not in the folder, so say how to read them.
+    const changes = commit && !merged ? `\nIts changes are not in your files. Read them with: git diff ${base} ${branch}` : '';
+    const doubts = [report?.confidence && `It rated its own answer ${report.confidence} confidence.`, report?.open.length && `It could not check: ${report.open.join('; ')}.`].filter(Boolean).join(' ');
+    return `${name} did a ${KINDS[kind].label.toLowerCase()} job before yours. It is another agent's answer, so check it against the files:\n${result}${doubts && `\n${doubts}`}${changes}`;
+  });
+  const beside = mates.length && `Others on the same team have these jobs, so leave them to them:\n${mates.map(({ name, record: { kind, title } }) => `- ${name}, ${KINDS[kind].label.toLowerCase()}: ${title}`).join('\n')}`;
+  return [`${callerName} asked you for this. ${rule}`, brief, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ...before, beside, ASKING, tailOf(record.kind)].filter(Boolean).join('\n\n');
 }
 
-const followUpOf = (record, callerName) => `${callerName} followed up:\n\n${record.thread.filter(m => m.type === 'reply').pop().text}\n\n${tailOf(record.kind)}`;
+function followUpOf(record, callerName) {
+  const { from, text } = record.thread.filter(m => m.type === 'reply').pop();
+  return `${from === 'ultron' ? 'Ultron' : callerName} followed up:\n\n${text}\n\n${tailOf(record.kind)}`;
+}
 
 module.exports = {
-  ACTIVE, FINISHED, INLINE_CHARS, ESCALATE_MS, ANSWER_WAIT_MS, KINDS,
-  get, list, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, briefOf, followUpOf,
+  ACTIVE, FINISHED, INLINE_CHARS, ESCALATE_MS, ANSWER_WAIT_MS, MAX_JOBS, KINDS,
+  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, briefOf, followUpOf, splitReport,
 };

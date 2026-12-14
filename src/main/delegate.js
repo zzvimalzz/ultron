@@ -13,10 +13,14 @@ const { log } = require('../hub/log');
 const { isFolder } = require('./folders');
 const { needsOwnHome } = require('./limits');
 const worktree = require('./worktree');
+const gate = require('./gate');
 
 const TICK_MS = 1500;
-const MAX_RUNNING = 3;
+// Enough for a whole team to run at once.
+const MAX_RUNNING = store.MAX_JOBS;
 const RUN_TIMEOUT_MS = 40 * 60 * 1000;
+// How many times failing tests go back to the delegate before the job is called done with them failing.
+const MAX_FIXES = 2;
 // An ask waits this long for its answer, so the CLI must allow a tool call that long.
 const TOOL_WAIT_MS = store.ANSWER_WAIT_MS + 60 * 1000;
 const HUB = 'ultron-hub';
@@ -95,11 +99,28 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
   const accountOf = id => accounts().find(a => a.id === id);
   const nameOf = id => accountOf(id)?.name || 'An agent';
   const finish = (id, change) => { store.update(id, change); onChange(); };
+  const teamOf = (record, records) => (record.group ? records.filter(x => x.group === record.group) : [record]);
 
   function leftover(id, needsCommit = false) {
     const record = store.get(id);
     if (!record?.worktree || record.merged || !store.FINISHED.includes(record.state) || (needsCommit && !record.commit)) throw new Error('Nothing is left to merge or discard');
     return record;
+  }
+
+  // Failing tests go back to the delegate's own session, up to MAX_FIXES times; the job is done once they pass or the tries run out.
+  function checkTests(job, text, conclude) {
+    finish(job.id, r => store.post(r, 'ultron', 'note', "Running the project's tests"));
+    gate.runTests(job.workdir, pid => running.set(job.id, pid)).then(({ ok, tail }) => {
+      running.delete(job.id);
+      const now = store.get(job.id);
+      const fixes = now.fixes || 0;
+      if (now.stop || now.hold) return conclude(now.stop ? 'stopped' : 'held', text);
+      if (!ok && fixes < MAX_FIXES) {
+        const ask = `The project's tests fail with your changes. Fix what is needed, then say what you changed. Test output:\n${tail}`;
+        return finish(job.id, r => ({ ...store.post(r, 'ultron', 'reply', ask), state: 'queued', fixes: fixes + 1, error: '' }));
+      }
+      conclude('done', `${text}\n\nTests: ${ok ? 'passed' : `still failing after ${fixes} fix${fixes === 1 ? '' : 'es'}:\n${tail}`}`, { ok, fixes });
+    });
   }
 
   function launch(record) {
@@ -118,6 +139,10 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     const cwd = workspace.workdir || record.workdir || record.folder;
 
     const resume = record.thread[record.thread.length - 1].type === 'reply';
+    // A job that comes after others is told what they answered, each time its brief is sent; a team's jobs also know of each other.
+    const named = job => ({ name: nameOf(job.to), record: job });
+    const earlier = resume ? [] : record.after.map(id => named(store.get(id)));
+    const mates = resume || !record.group ? [] : store.team(record.group).filter(x => x.id !== record.id && !record.after.includes(x.id)).map(named);
     const caller = accountOf(record.from.agent)?.name || 'Another account';
     const spec = HEADLESS[account.provider];
     const out = path.join(os.tmpdir(), `ultron-delegation-${record.id}.txt`);
@@ -133,6 +158,7 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     const asker = record.askerSession ? null : store.callerOf(sessionsOf(), record);
     finish(record.id, () => ({
       ...workspace, state: 'working', startedAt: record.startedAt || Date.now(), sessionId, hold: false, askerEnd: undefined,
+      ...(earlier.length && !record.startedAt ? store.post(record, 'ultron', 'note', `Given ${earlier.map(e => `${e.name}'s ${store.KINDS[e.record.kind].label.toLowerCase()} answer`).join(' and ')}`) : {}),
       ...(asker ? { askerSession: asker.id, askerBase: tokensOf([asker.id])[asker.id] || 0 } : {}),
     }));
 
@@ -146,24 +172,31 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
       const { stop: stopped, hold: held } = store.get(record.id) || {};
       const interrupted = stopped || held;
       let text = '';
+      let report = null;
       const saved = {};
       try {
-        if (!interrupted && !err) text = spec.answer({ stdout, out }).trim();
+        if (!interrupted && !err) ({ text, report } = store.splitReport(spec.answer({ stdout, out }).trim()));
         if (!interrupted && !err && !text) err = new Error('No answer came back');
         if (!interrupted && !err) Object.assign(saved, keep(store.get(record.id)));
       } catch (e) { err = new Error(firstLine(stderr) || e.message); }
       if (saved.note) text += `\n\n${saved.note}`;
       fs.rmSync(out, { force: true });
       fs.rmSync(mcpFile, { force: true });
+      const conclude = (state, answer, tests = null) => {
+        log('delegation.run', { id: record.id, kind: record.kind, to: record.to, provider: account.provider, state, ok: state !== 'failed', ms: Date.now() - started });
+        finish(record.id, r => ({
+          state, question: null, stop: false, ...(state === 'held' ? {} : { endedAt: Date.now() }),
+          error: state === 'failed' ? firstLine(err.message) : '',
+          ...(r.askerSession && state !== 'held' ? { askerEnd: tokensOf([r.askerSession])[r.askerSession] || 0 } : {}),
+          ...(state === 'done' ? { ...store.post(r, 'delegate', 'result', answer), result: answer, resultFile: store.keepResult(r.id, answer), ...saved.fields, tests, report } : {}),
+        }));
+        if (state === 'done' && record.cacheKey) store.cache(record.cacheKey, answer);
+      };
       const state = stopped ? 'stopped' : held ? 'held' : err ? 'failed' : 'done';
-      log('delegation.run', { id: record.id, kind: record.kind, to: record.to, provider: account.provider, state, ok: state !== 'failed', ms: Date.now() - started });
-      finish(record.id, r => ({
-        state, question: null, stop: false, ...(state === 'held' ? {} : { endedAt: Date.now() }),
-        error: state === 'failed' ? firstLine(err.message) : '',
-        ...(r.askerSession && state !== 'held' ? { askerEnd: tokensOf([r.askerSession])[r.askerSession] || 0 } : {}),
-        ...(state === 'done' ? { ...store.post(r, 'delegate', 'result', text), result: text, resultFile: store.keepResult(r.id, text), ...saved.fields } : {}),
-      }));
-      if (state === 'done' && record.cacheKey) store.cache(record.cacheKey, text);
+      const job = state === 'done' && saved.fields?.commit && store.get(record.id);
+      const testing = job && gate.status(job);
+      if (testing === 'ready') return checkTests(job, text, conclude);
+      conclude(state, testing === 'changed' ? `${text}\n\nTests: not run, because the delegate changed the test script.` : text);
     };
     child.stdout.on('data', chunk => {
       stdout += chunk;
@@ -172,14 +205,27 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-500); });
     child.stdin.on('error', () => {});
-    child.stdin.end((resume ? store.followUpOf : store.briefOf)({ ...record, ...workspace }, caller));
+    child.stdin.end((resume ? store.followUpOf : store.briefOf)({ ...record, ...workspace }, caller, earlier, mates));
     child.once('error', settle);
     child.once('exit', () => settle());
+  }
+
+  // A request that set a budget is stopped once its delegates' sessions have used it up, finished ones included.
+  function enforceBudgets(records) {
+    for (const r of records.filter(x => x.budget && store.ACTIVE.includes(x.state) && !x.stop)) {
+      const team = teamOf(r, records);
+      const used = tokensOf(team.map(x => x.sessionId).filter(Boolean));
+      const total = Object.values(used).reduce((sum, n) => sum + n, 0);
+      if (total <= r.budget) continue;
+      const reason = `Stopped: the jobs of this request used ${Math.round(total / 1000)}k tokens, over the ${Math.round(r.budget / 1000)}k set for them.`;
+      for (const x of team.filter(job => store.ACTIVE.includes(job.state))) store.update(x.id, job => ({ ...store.post(job, 'ultron', 'note', reason), stop: true, stopReason: reason }));
+    }
   }
 
   // Pausing ends the process and keeps the session; resuming starts it again with --resume.
   function tick() {
     const records = store.list();
+    enforceBudgets(records);
     for (const r of records) {
       const live = running.has(r.id);
       const asked = r.state === 'waiting' && r.question;
@@ -189,7 +235,13 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
       else if (r.hold && r.state === 'queued') finish(r.id, () => ({ state: 'held' }));
       else if (r.approval === 'pending' && r.state === 'queued') {
         if (isAllowed(r)) { store.update(r.id, () => ({ approval: 'allowed' })); r.approval = 'allowed'; }
-        else if (!r.notified) { store.update(r.id, () => ({ notified: true })); notify(`${nameOf(r.to)} needs your approval`, `${nameOf(r.from.agent)} wants it to change files: ${r.title}`); }
+        else if (!r.notified) {
+          // One question covers every job of a team that wants to change files.
+          const asking = teamOf(r, records).filter(x => x.approval === 'pending');
+          for (const x of asking) { x.notified = true; store.update(x.id, () => ({ notified: true })); }
+          const names = [...new Set(asking.map(x => nameOf(x.to)))];
+          notify(`${names.join(' and ')} ${names.length > 1 ? 'need' : 'needs'} your approval`, `${nameOf(r.from.agent)} wants to change files: ${asking.map(x => x.title).join(', ')}`);
+        }
       } else if (asked && r.question.for === 'delegator' && Date.now() - r.question.at > store.ESCALATE_MS) { store.escalate(r.id); onChange(); }
       else if (asked && r.question.for === 'user' && !r.question.notified) {
         store.update(r.id, x => ({ question: { ...x.question, notified: true } }));
@@ -197,17 +249,28 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
       }
     }
     // A finished job nobody picked up is told to the user (a caller that was waiting for it has a few seconds to collect it).
+    // A team is announced once, when its last job ends.
     for (const r of records) {
       if (!store.FINISHED.includes(r.state) || r.finishNotified || r.state === 'stopped') continue;
-      const age = Date.now() - (r.endedAt || 0);
+      const team = teamOf(r, records);
+      if (!team.every(x => store.FINISHED.includes(x.state))) continue;
+      const age = Date.now() - Math.max(...team.map(x => x.endedAt || 0));
       if (age < PICKUP_MS) continue;
-      store.update(r.id, () => ({ finishNotified: true }));
-      if (!r.told && age < NOTICE_MS) notify(r.state === 'done' ? `${nameOf(r.to)} finished` : `${nameOf(r.to)} couldn't finish`, r.state === 'done' ? r.title : r.error || r.title);
+      for (const x of team) { x.finishNotified = true; store.update(x.id, () => ({ finishNotified: true })); }
+      if (team.every(x => x.told) || age >= NOTICE_MS) continue;
+      const failed = team.filter(x => x.state === 'failed');
+      if (team.length > 1) notify(failed.length ? `${failed.length} of ${team.length} team jobs couldn't finish` : `Your team of ${team.length} finished`, team.map(x => x.title).join(', '));
+      else notify(r.state === 'done' ? `${nameOf(r.to)} finished` : `${nameOf(r.to)} couldn't finish`, r.state === 'done' ? r.title : r.error || r.title);
     }
     // A job that fails to start takes no place, so the count is of what is running.
     for (const r of records.filter(x => x.state === 'queued' && !x.stop && !x.hold && x.approval !== 'pending').sort((a, b) => a.createdAt - b.createdAt)) {
-      if (running.size >= MAX_RUNNING) break;
-      launch(r);
+      if (r.notBefore > Date.now()) continue;
+      if (r.after.length && !r.startedAt) {
+        const earlier = r.after.map(id => store.get(id));
+        if (earlier.some(job => !job || ['failed', 'stopped'].includes(job.state))) finish(r.id, () => ({ state: 'failed', error: 'A job it waited for did not finish', endedAt: Date.now() }));
+        if (earlier.some(job => job?.state !== 'done')) continue;
+      }
+      if (running.size < MAX_RUNNING) launch(r);
     }
   }
 
@@ -223,10 +286,12 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     approve(id, choice) {
       const record = store.get(id);
       if (record?.approval !== 'pending') return;
-      if (choice === 'deny') finish(id, r => ({ ...store.post(r, 'user', 'note', 'Denied'), approval: 'denied', state: 'failed', error: 'You denied this job', endedAt: Date.now() }));
-      else {
-        if (choice === 'always') remember(record);
-        finish(id, () => ({ approval: 'allowed' }));
+      for (const job of teamOf(record, store.list()).filter(x => x.approval === 'pending')) {
+        if (choice === 'deny') finish(job.id, r => ({ ...store.post(r, 'user', 'note', 'Denied'), approval: 'denied', state: 'failed', error: 'You denied this job', endedAt: Date.now() }));
+        else {
+          if (choice === 'always') remember(job);
+          finish(job.id, () => ({ approval: 'allowed' }));
+        }
       }
     },
     // An image a job saved, for its conversation: only files inside the folder jobs work in.

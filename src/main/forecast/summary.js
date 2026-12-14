@@ -25,23 +25,24 @@ function describe(entry, result, now) {
   if (!result) return { rank: ORDER.length, head: `${head}. No usage-limit data (${entry.limitsNote || 'not reported yet'}).`, lines: day ? [day] : [] };
   const hour = result.advice.lengths[1];
   const verdicts = Object.fromEntries(JOB_HOURS.map(h => [h, result.advice.lengths[h].status]));
+  const backs = Object.fromEntries(JOB_HOURS.filter(h => ['wait', 'paused'].includes(result.advice.lengths[h].status) && result.advice.lengths[h].until).map(h => [h, result.advice.lengths[h].until]));
   const lines = result.windows.map(w => windowLine(w, now));
   if (result.expiring) lines.push(`${Math.round(result.expiring.unused)}% of its ${windowName(result.expiring.minutes)} limit will go unused if it isn't used before ${when(result.expiring.resetsAt, now)}.`);
   lines.push(`Jobs by length: ${JOB_HOURS.map(h => `${JOB_NAMES[h]} ${result.advice.lengths[h].status}`).join(', ')}.`);
   if (day) lines.push(day);
   const until = ['wait', 'paused'].includes(hour.status) && hour.until ? `, back ${when(hour.until, now)}` : '';
   const spare = 100 - Math.max(0, ...result.windows.map(w => w.percent || 0));
-  return { rank: ORDER.indexOf(hour.status), verdicts, lapsing: Boolean(result.expiring), spare, head: `${head}. For a 1-hour job it ${VERDICTS[hour.status]}${until}.`, lines };
+  return { rank: ORDER.indexOf(hour.status), verdicts, backs, lapsing: Boolean(result.expiring), spare, head: `${head}. For a 1-hour job it ${VERDICTS[hour.status]}${until}.`, lines };
 }
 
 // The file the hub's `availability` tool reads and `delegate` picks from: every account, the one most worth giving work first,
-// with the forecast's verdict (go, tight, wait, paused) for each job length.
+// with the forecast's verdict (go, tight, wait, paused) for each job length, and when a waiting one has room again (`backs`).
 function availability(accounts, view, results, now) {
   const rows = accounts.filter(a => view[a.id] && !view[a.id].launchOnly).map(a => ({
     id: a.id, name: a.name, ...describe(view[a.id], results.find(r => r.id === a.id), now),
   }));
   rows.sort((a, b) => a.rank - b.rank || Number(b.lapsing || 0) - Number(a.lapsing || 0) || (b.spare || 0) - (a.spare || 0));
-  return { updatedAt: now, accounts: rows.map(({ id, name, head, lines, verdicts = {} }) => ({ id, name, head, lines, verdicts })) };
+  return { updatedAt: now, accounts: rows.map(({ id, name, head, lines, verdicts = {}, backs = {} }) => ({ id, name, head, lines, verdicts, backs })) };
 }
 
 module.exports = { availability };

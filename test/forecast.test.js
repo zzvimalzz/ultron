@@ -126,6 +126,32 @@ test('finished windows teach tokens per percent and how far off the forecast was
   assert.ok(saved.error.value >= 0 && saved.error.n === 1);
 });
 
+test('a reset time that moves a few minutes is still the same window', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-forecast-'));
+  const file = path.join(dir, 'forecast.json');
+  const end = weekStart + WEEK;
+  const moved = end + 13 * 60000;
+  const load = steady(weekStart, end, 1000);
+  const forecast = createForecast({ file, hourly: () => ({ a: load }), stretches: () => ({}) });
+  const see = (t, resetsAt) => forecast.evaluate([{ id: 'a', name: 'Alpha' }], { a: { limits: { windows: [weekly(62, resetsAt)], checkedAt: t } } }, t);
+  see(end - 10 * 60000, end);
+  see(end + 60000, moved);
+  see(moved + HOUR, moved);
+  assert.strictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).windows[`a:${WEEKLY}`].history.length, 1);
+});
+
+test('the typical miss is the middle one, and a window recorded twice is counted once', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-forecast-'));
+  const file = path.join(dir, 'forecast.json');
+  const past = (days, predicted, final) => ({ end: weekStart - days * DAY, predicted, final, tokens: 1 });
+  const history = [past(4, 10, 14), past(3, 20, 26), past(2, 10, 80), { ...past(2, 80, 80), end: weekStart - 2 * DAY + 60000 }];
+  fs.writeFileSync(file, JSON.stringify({ windows: { [`a:${WEEKLY}`]: { cycle: null, calib: null, error: null, history } } }));
+  const forecast = createForecast({ file, hourly: () => ({ a: steady(weekStart, weekStart + DAY, 1000) }), stretches: () => ({}) });
+  const t = weekStart + DAY;
+  const { learned } = forecast.evaluate([{ id: 'a', name: 'Alpha' }], { a: { limits: { windows: [weekly(10, weekStart + WEEK)], checkedAt: t } } }, t).accounts[0].windows[0];
+  assert.deepStrictEqual([learned.cycles, learned.miss], [3, 6]);
+});
+
 test('a window the app missed the end of is not learned from', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-forecast-'));
   const file = path.join(dir, 'forecast.json');
@@ -270,5 +296,6 @@ test('availability ranks the account with room first and says why the others are
   assert.ok(free.lines.some(l => /^weekly limit: 20% used, resets /.test(l)));
   assert.ok(free.lines.includes('Last 24 h: 2.5M tokens, 3h active.'));
   assert.match(busy.head, /is paused, back /);
+  assert.deepStrictEqual([busy.backs['0.5'], free.backs, chat.backs], [end, {}, {}], 'a waiting account says when it has room again');
   assert.match(chat.head, /No usage-limit data \(Signed out\)/);
 });

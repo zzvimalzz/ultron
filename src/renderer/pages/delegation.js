@@ -15,10 +15,13 @@ const lastSeen = r => Math.max(r.createdAt, r.endedAt || 0, r.thread[r.thread.le
 const unmerged = r => r.worktree && r.commit && !r.merged;
 const isActive = r => LIVE.includes(r.state) || unmerged(r) || Date.now() - lastSeen(r) < QUIET_MS;
 const isLive = r => LIVE.includes(r.state);
-const shorter = text => (text.length > 60 ? `${text.slice(0, text.lastIndexOf(' ', 60) > 30 ? text.lastIndexOf(' ', 60) : 59)}…` : text);
 const needsUser = r => (r.state === 'waiting' && r.question?.for === 'user') || r.approval === 'pending';
 const basename = file => file.split(/[\\/]/).pop();
 const finished = r => ['done', 'failed', 'stopped'].includes(r.state);
+// Shown behind the heading's question mark and, when nothing is running, under "All quiet".
+const HOW_TO = ['Open a chat on any account', 'Ask: “Delegate a review of this to ChatGPT”', 'Name no account and Ultron picks one'];
+const howTo = `<ol class="dg-how">${HOW_TO.map(step => `<li>${step}</li>`).join('')}</ol>`;
+const HEADING = `<h1>Delegation<span class="info-tip" data-tip="${esc(howTo)}" aria-label="How to delegate">${ICONS.help}</span></h1>`;
 
 let root;
 let records = null;
@@ -31,7 +34,12 @@ const expanded = new Set();
 const accountFor = id => accountById(id) || { name: 'Account', color: 1, mascot: {}, provider: 'claude' };
 const avatar = id => `<span class="mini" style="--account:${colorHex(accountFor(id).color)}">${mascotSVG(accountFor(id), 22)}</span>`;
 const pair = r => `<span class="dg-pair">${avatar(r.from.agent)}${ICONS.arrow}${avatar(r.to)}</span>`;
-const elapsed = r => (r.startedAt ? fmt.span((r.endedAt || Date.now()) - r.startedAt) : '–');
+// From the first start to the last end, or to now while any job has not ended.
+const elapsed = jobs => {
+  const started = jobs.map(r => r.startedAt).filter(Boolean);
+  const end = jobs.every(r => r.endedAt) ? Math.max(...jobs.map(r => r.endedAt)) : Date.now();
+  return started.length ? fmt.span(end - Math.min(...started)) : '–';
+};
 const used = r => (r.tokens ? fmt.tokens(r.tokens) : '–');
 const total = r => r.tokens + r.askerTokens;
 const modelLine = r => `${esc(r.model || 'Default model')}${r.effort ? ` · ${esc(r.effort)}` : ''}`;
@@ -39,7 +47,8 @@ const stamp = t => fmt.time(t, { hour: 'numeric', minute: '2-digit' });
 const toneOf = r => (needsUser(r) ? 'ask' : { queued: 'idle', working: 'work', waiting: 'ask', held: 'idle', done: 'ok', failed: 'bad', stopped: 'idle' }[r.state]);
 
 // A dot and a word, not a pill: the dot breathes while the job works.
-const status = r => `<span class="dg-status ${toneOf(r)}"><i></i>${needsUser(r) ? 'Needs you' : STATES[r.state]}</span>`;
+const stateName = r => (needsUser(r) ? 'Needs you' : r.state === 'done' && unmerged(r) ? 'To merge' : STATES[r.state]);
+const status = r => `<span class="dg-status ${toneOf(r)}"><i></i>${stateName(r)}</span>`;
 
 // What the middle of the track shows once a job is not simply running.
 const MIDS = { waiting: ['ask', '?'], done: ['ok', ICONS.check], failed: ['bad', ICONS.close], held: ['idle', ICONS.pause], stopped: ['idle', ICONS.close] };
@@ -58,6 +67,33 @@ function track(r) {
 }
 
 const colours = r => `--from:${colorHex(accountFor(r.from.agent).color)};--to:${colorHex(accountFor(r.to).color)}`;
+
+// Jobs started together are one team, shown as one card; a job on its own is a team of one.
+const teamOf = r => (r.group ? records.filter(x => x.group === r.group).sort((a, b) => a.seat - b.seat) : [r]);
+const teams = () => records.filter((r, i) => !r.group || records.findIndex(x => x.group === r.group) === i).map(teamOf);
+// A team speaks through its most pressing job.
+const RANK = ['Needs you', 'Asking', 'Working', 'Queued', 'Paused', 'Failed', 'To merge', 'Done', 'Stopped'];
+const faceOf = jobs => jobs.reduce((a, r) => (RANK.indexOf(stateName(r)) < RANK.indexOf(stateName(a)) ? r : a));
+// One approval covers a team, so it is asked once.
+const asksOf = jobs => [...jobs.filter(r => needsUser(r) && r.approval !== 'pending'), ...jobs.filter(r => r.approval === 'pending').slice(0, 1)];
+
+// A job that comes after another, and what it is waiting for or was given.
+const earlierOf = r => records.filter(x => r.after.includes(x.id));
+const earlierName = r => earlierOf(r).map(x => `${accountFor(x.to).name}'s ${KINDS[x.kind].toLowerCase()}`).join(' and ');
+const deferred = r => r.state === 'queued' && r.notBefore > Date.now();
+const startsAt = r => `${fmt.weekday(r.notBefore)} ${stamp(r.notBefore)}`;
+const blocked = r => r.state === 'queued' && !r.startedAt && (earlierOf(r).length > 0 || deferred(r));
+// The verdict a review gave on a job's changes: the first line of its answer, when it starts with "Verdict:".
+const verdictOn = r => {
+  const review = records.find(x => x.kind === 'review' && x.state === 'done' && x.after.includes(r.id));
+  const verdict = /^Verdict:\s*(.+)/i.exec(review?.result || '')?.[1];
+  return verdict ? ` · ${esc(accountFor(review.to).name)}'s review: ${esc(verdict)}` : '';
+};
+const testsOn = r => (r.tests ? ` · Tests ${r.tests.ok ? 'passed' : 'failed'}${r.tests.fixes ? ` after ${r.tests.fixes} fix${r.tests.fixes === 1 ? '' : 'es'}` : ''}` : '');
+const busy = r => r.state === 'working' || (r.state === 'queued' && !blocked(r));
+
+// The delegates of a team, shoulder to shoulder where one delegate would stand.
+const crowd = (jobs, size) => `<span class="dg-crowd"><span>${jobs.map(r => `<span class="dg-mate${busy(r) ? ' working' : ''}">${mascotSVG(accountFor(r.to), size)}</span>`).join('')}</span><b>${jobs.length} jobs</b></span>`;
 
 // Pictures a job saved are fetched once, the first time they are shown, and kept as data URLs.
 const IMAGES = new Map();
@@ -97,25 +133,28 @@ function picture(file) {
   return `<button class="dg-fig" data-zoom="${esc(file)}" aria-label="View ${esc(basename(file))}"><img src="${url}" alt="${esc(basename(file))}"><span>${esc(basename(file))}</span></button>`;
 }
 
-function jobCard(r) {
-  const from = accountFor(r.from.agent);
-  const to = accountFor(r.to);
-  const thumb = file => { const url = imageUrl(file); return url ? `<img src="${url}" alt="">` : '<i></i>'; };
-  const thumbs = r.files?.length ? `<span class="dg-thumbs">${r.files.slice(0, 4).map(thumb).join('')}</span>` : '';
-  const merge = unmerged(r) && finished(r)
-    ? `<span class="dg-job-act">${ICONS.branch}<span>${esc(r.changes || 'Changes ready')}</span>${button('Merge', { kind: 'primary sm', attrs: `data-merge="${esc(r.id)}"` })}${button('Discard', { kind: 'sm', attrs: `data-discard="${esc(r.id)}"` })}</span>` : '';
-  return `<div class="dg-job ${toneOf(r)}" data-open="${esc(r.id)}" role="link" tabindex="0" style="${colours(r)}">`
-    + `<div class="dg-job-top">${status(r)}<span class="dg-kind">${KINDS[r.kind]}</span></div>`
-    + `<div class="dg-relay ${r.state}">${person(from, 44)}${track(r)}${person(to, 44, { working: r.state === 'working' || r.state === 'queued' })}</div>`
-    + `<div class="dg-job-body"><b>${esc(shorter(r.title))}</b><span>${modelLine(r)}</span></div>${thumbs}${merge}`
-    + `<div class="dg-job-foot"><span>${isLive(r) ? elapsed(r) : fmt.ago(lastSeen(r))}</span><span>${used(r)} tokens</span></div></div>`;
+function jobCard(jobs) {
+  const r = faceOf(jobs);
+  const team = jobs.length > 1;
+  const sum = jobs.reduce((n, job) => n + job.tokens, 0);
+  const sub = team ? esc([...new Set(jobs.map(job => accountFor(job.to).name))].join(', ')) : r.state === 'done' && r.report?.summary ? esc(r.report.summary) : deferred(r) ? `Waits for a limit to reset, starts ${startsAt(r)}` : modelLine(r);
+  return `<div class="dg-job ${toneOf(r)}" data-open="${esc(team ? r.group : r.id)}" role="link" tabindex="0" style="${colours(r)}">`
+    + `<div class="dg-job-top">${status(r)}<span class="dg-kind">${team ? 'Team' : KINDS[r.kind]}</span></div>`
+    + `<div class="dg-relay ${r.state}">${person(accountFor(r.from.agent), 44)}${track(r)}${team ? crowd(jobs, 40) : person(accountFor(r.to), 44, { working: busy(r) })}</div>`
+    + `<div class="dg-job-body"><b>${esc(jobs[0].title)}</b><span>${sub}</span></div>`
+    + `<div class="dg-job-foot"><span>${jobs.some(isLive) ? elapsed(jobs) : fmt.ago(Math.max(...jobs.map(lastSeen)))}</span><span>${sum ? fmt.tokens(sum) : '–'} tokens</span></div></div>`;
 }
 
 // The delegate's question for the person: the choices it offered, or their own words. The detail page already shows the
 // question in its thread, so there the card is only the way to answer.
 function approvalCard(r, answerOnly) {
-  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.from.agent).name)} wants permission</small></span></div>`}`
-    + `<p>${esc(accountFor(r.from.agent).name)} wants ${esc(accountFor(r.to).name)} to change files in <code title="${esc(r.folder)}">${esc(basename(r.folder))}</code>. It works in a separate copy on its own branch, and nothing in your files changes until you merge it.</p>`
+  const writers = teamOf(r).filter(x => x.approval === 'pending');
+  const unique = list => [...new Set(list)];
+  const asker = esc(accountFor(r.from.agent).name);
+  const delegates = unique(writers.map(x => esc(accountFor(x.to).name))).join(' and ');
+  const folders = unique(writers.map(x => x.folder)).map(folder => `<code title="${esc(folder)}">${esc(basename(folder))}</code>`).join(' and ');
+  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
+    + `<p>${asker} wants ${delegates} to change files in ${folders}. ${writers.length > 1 ? 'Each job' : 'It'} works in a separate copy on its own branch, Ultron runs the project's tests there, and nothing in your files changes until you merge it.</p>`
     + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
 }
 
@@ -145,7 +184,7 @@ function keepTyping(container, rebuild) {
 function summary() {
   const n = test => records.filter(test).length;
   const parts = [
-    [n(r => r.state === 'working'), 'work', c => `${c} working`], [n(needsUser), 'ask', c => `${c} ${c === 1 ? 'needs' : 'need'} you`],
+    [n(r => r.state === 'working'), 'work', c => `${c} working`], [teams().flatMap(asksOf).length, 'ask', c => `${c} ${c === 1 ? 'needs' : 'need'} you`],
     [n(r => unmerged(r) && finished(r)), 'ok', c => `${c} to merge`], [n(r => r.state === 'queued'), 'idle', c => `${c} queued`], [n(r => r.state === 'held'), 'idle', c => `${c} paused`],
   ].filter(([count]) => count);
   return parts.length ? parts.map(([count, tone, say]) => `<span class="dg-tone ${tone}"><i></i>${say(count)}</span>`).join('') : '<span>Nothing running right now</span>';
@@ -155,22 +194,23 @@ function emptyState() {
   const [one, two] = app.config.accounts.slice(0, 2).map(a => ({ ...a, mascot: { ...a.mascot, eyes: 'sleepy' } }));
   const sleepers = one ? `<div class="dg-sleep">${mascotSVG(one, 56)}<span class="dg-zz">z</span><span class="dg-flat"></span>${two ? mascotSVG(two, 56) : ''}</div>` : '';
   return `<div class="dg-empty">${sleepers}<b>${view === 'active' ? 'All quiet' : 'No history yet'}</b>`
-    + `<span>${view === 'active' ? 'When one account hands another a job, it shows up here as a card.' : 'Jobs move here after half an hour without activity.'}</span></div>`;
+    + `${view === 'active' ? howTo : '<span>Jobs move here after half an hour without activity.</span>'}</div>`;
 }
 
 function listPage() {
-  const shown = records.filter(r => (view === 'active') === isActive(r));
-  const paged = paginate(shown, page, PAGE_SIZE);
-  const asking = records.filter(needsUser);
-  const running = records.filter(isActive).length;
-  const views = options([['active', running ? `Active · ${running}` : 'Active'], ['history', 'History']]);
-  const grid = rows => `<div class="dg-grid">${rows.map(jobCard).join('')}</div>`;
+  const all = teams();
+  const active = all.filter(jobs => jobs.some(isActive));
+  const paged = paginate(view === 'active' ? active : all.filter(jobs => !jobs.some(isActive)), page, PAGE_SIZE);
+  const asking = all.flatMap(asksOf);
+  const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History']]);
   const group = (label, rows) => (rows.length ? `<div class="dg-group">${label}<span>${rows.length}</span></div>${grid(rows)}` : '');
-  const board = view === 'active' ? group('Running', paged.rows.filter(isLive)) + group('Recently finished', paged.rows.filter(r => !isLive(r))) : grid(paged.rows);
-  return `<div class="page-head"><div><h1>Delegation</h1><p class="dg-summary">${view === 'active' ? summary() : '<span>Everything that has been quiet for half an hour</span>'}</p></div>${segmented('dgview', views, view)}</div>`
+  const board = view === 'active' ? group('Running', paged.rows.filter(jobs => jobs.some(isLive))) + group('Recently finished', paged.rows.filter(jobs => !jobs.some(isLive))) : grid(paged.rows);
+  return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${view === 'active' ? summary() : '<span>Everything that has been quiet for half an hour</span>'}</p></div>${segmented('dgview', views, view)}</div>`
     + (asking.length ? `<div class="dg-needs"><span class="dg-label">Needs you</span>${asking.map(r => card(r)).join('')}</div>` : '')
     + (paged.rows.length ? board : emptyState()) + pager('dg', paged);
 }
+
+const grid = rows => `<div class="dg-grid">${rows.map(jobCard).join('')}</div>`;
 
 const SIDE = { caller: 'l', user: 'l', delegate: 'r' };
 const dots = '<span class="dg-typing"><i></i><i></i><i></i></span>';
@@ -209,30 +249,52 @@ const controls = r => {
 // What a finished job left behind: a branch to merge or discard, or the images it made.
 const outcomeCard = (icon, title, detail, actions = '') => `<div class="dg-outcome"><span class="dg-ico">${icon}</span><div><b>${title}</b><span>${detail}</span></div>${actions ? `<div class="dg-actions">${actions}</div>` : ''}</div>`;
 
-function outcome(r) {
-  if (r.worktree && finished(r) && r.merged) return outcomeCard(r.merged === 'merged' ? ICONS.check : ICONS.close, r.merged === 'merged' ? 'Merged' : 'Discarded', esc(r.branch));
+function outcome(r, of = '') {
+  if (r.worktree && finished(r) && r.merged) return outcomeCard(r.merged === 'merged' ? ICONS.check : ICONS.close, r.merged === 'merged' ? 'Merged' : 'Discarded', `${of}${esc(r.branch)}`);
   if (r.worktree && finished(r)) {
-    return outcomeCard(ICONS.branch, esc(r.changes || 'Unfinished work'), `${esc(r.branch)} into ${esc(r.target)}, in its own copy until you merge`,
+    return outcomeCard(ICONS.branch, esc(r.changes || 'Unfinished work'), `${of}${esc(r.branch)} into ${esc(r.target)}, in its own copy until you merge${testsOn(r)}${verdictOn(r)}`,
       `${r.commit ? button('Merge', { kind: 'primary', attrs: `data-merge="${esc(r.id)}"` }) : ''}${button('Discard', { kind: 'danger', attrs: `data-discard="${esc(r.id)}"` })}`);
   }
   if (r.files?.length) {
-    return outcomeCard(ICONS.folder, `${fmt.count(r.files.length, 'image')} saved`, r.files.map(f => esc(basename(f))).join(', '),
+    return outcomeCard(ICONS.folder, `${fmt.count(r.files.length, 'image')} saved`, `${of}${r.files.map(f => esc(basename(f))).join(', ')}`,
       button('Open folder', { icon: ICONS.folder, attrs: `data-folder="${esc(r.workdir)}"` }));
   }
   return '';
 }
 
-// Each message is a dot on the job's timeline; a click jumps to it in the conversation.
-function timeline(r) {
-  const end = r.endedAt || Date.now();
-  const length = Math.max(1, end - r.createdAt);
+// What the delegate said about its own answer: a sentence, how sure it was, the files it named and what it could not check.
+function reportCard({ report }) {
+  const { summary, confidence, files = [], open = [] } = report || {};
+  const detail = [confidence && `${confidence} confidence`, files.length && `Files: ${files.map(esc).join(', ')}`, open.length && `Not checked: ${open.map(esc).join('; ')}`].filter(Boolean).join(' · ');
+  return summary || detail ? outcomeCard(ICONS.info, esc(summary || 'Result'), detail) : '';
+}
+
+// Each message is a dot on the job's timeline; a click jumps to it in the conversation. The room between two dots grows
+// with the time between them, and messages sent back to back still keep a gap.
+function rail(r, start, end) {
+  const room = ms => `<i style="flex-grow:${Math.max(0, ms)}"></i>`;
+  let last = start;
   const marks = r.thread.map((m, i) => [m, i]).filter(([m]) => SIDE[m.from] && m.type !== 'note').map(([m, i]) => {
     const account = m.from === 'delegate' ? accountFor(r.to) : accountFor(r.from.agent);
-    const left = Math.min(98, Math.max(2, ((m.t - r.createdAt) / length) * 100));
+    const before = room(m.t - last);
+    last = m.t;
     const label = `${m.from === 'user' ? 'You' : account.name} · ${stamp(m.t)}`;
-    return `<button class="dg-dot${m.from === 'user' ? ' you' : ''}" data-jump="${i}" style="left:${left}%;--c:${colorHex(account.color)}" aria-label="Jump to message: ${esc(label)}" data-tip="${tip(label)}"></button>`;
+    return `${before}<button class="dg-dot${m.from === 'user' ? ' you' : ''}" data-jump="${i}" data-job="${esc(r.id)}" style="--c:${colorHex(account.color)}" aria-label="Jump to message: ${esc(label)}" data-tip="${tip(label)}"></button>`;
   });
-  return `<div class="dg-timeline"><span class="dg-rule">${marks.join('')}</span><span class="dg-axis"><span>${stamp(r.createdAt)}</span><em>Messages, click a dot to jump</em><span>${isLive(r) ? 'now' : stamp(end)}</span></span></div>`;
+  return `<span class="dg-rule">${marks.join('')}${room(end - last)}</span>`;
+}
+
+const axis = (start, end, live) => `<span class="dg-axis"><span>${stamp(start)}</span><em>Messages, click a dot to jump</em><span>${live ? 'now' : stamp(end)}</span></span>`;
+const endOf = r => r.endedAt || Date.now();
+const timeline = r => `<div class="dg-timeline">${rail(r, r.createdAt, endOf(r))}${axis(r.createdAt, endOf(r), isLive(r))}</div>`;
+
+// A team's timeline has a row for each delegate, all on the same clock.
+function lanes(jobs) {
+  const start = Math.min(...jobs.map(r => r.createdAt));
+  const end = Math.max(...jobs.map(endOf));
+  const rows = jobs.map(r => `<div class="dg-lane"><button class="dg-lane-who" data-open="${esc(r.id)}">${avatar(r.to)}<span><b>${esc(accountFor(r.to).name)}</b>`
+    + `<small>${KINDS[r.kind]}${earlierOf(r).length ? ` · after the ${earlierOf(r).map(x => KINDS[x.kind].toLowerCase()).join(' and ')}` : ''}</small></span></button>${rail(r, start, end)}</div>`);
+  return `<div class="dg-timeline lanes">${rows.join('')}${axis(start, end, jobs.some(isLive))}</div>`;
 }
 
 const fact = (label, value, sub = '') => `<div><span>${label}</span><b>${value}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
@@ -244,6 +306,21 @@ function tokensFact(r, from, to) {
   return `<div class="wide"><span>Tokens, who spent what</span><b>${sum ? fmt.tokens(sum) : '–'}</b>${bar}</div>`;
 }
 
+// A team on a page of its own: who is doing what and when, then each job's card.
+function teamPage(jobs) {
+  const r = faceOf(jobs);
+  const from = accountFor(r.from.agent);
+  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button></div>`
+    + `<section class="dg-hero ${r.state}" style="${colours(r)}"><div class="dg-hero-main">`
+    + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">Team</span></div>`
+    + `<h1>${esc(jobs[0].title)}</h1><p class="dg-sub">Started ${stamp(jobs[0].createdAt)}</p></div>`
+    + `<div class="dg-relay big ${r.state}">${person(from, 80, { detail: 'Delegator' })}${track(r)}${crowd(jobs, 56)}</div>`
+    + `${lanes(jobs)}</section>`
+    + asksOf(jobs).map(job => card(job)).join('')
+    + jobs.map(job => outcome(job, `${esc(job.title)} · `)).join('')
+    + `<div class="dg-group">Jobs<span>${jobs.length}</span></div>${grid(jobs.map(job => [job]))}`;
+}
+
 // One delegation on a page of its own: a compact header with both accounts and the timeline, then everything that was said.
 function detailPage(r) {
   const from = accountFor(r.from.agent);
@@ -252,18 +329,21 @@ function detailPage(r) {
   const failure = r.state === 'failed' ? `<div class="dg-note fail">${ICONS.close}<span>${esc(r.error || 'It did not finish.')}</span></div>` : '';
   const live = isActive(r) && isLive(r);
   const picked = r.picked ? ` · picked automatically, ${esc(r.picked)}` : '';
-  const thinking = r.state === 'working' || r.state === 'queued' ? typing(to, 'r')
+  const after = (earlierOf(r).length ? ` · ${blocked(r) ? 'waiting for' : 'after'} ${esc(earlierName(r))}` : '') + (deferred(r) ? ` · waits for a limit to reset, starts ${startsAt(r)}` : '');
+  const team = teamOf(r).length > 1;
+  const thinking = busy(r) ? typing(to, 'r')
     : r.state === 'waiting' && r.question?.for === 'delegator' ? typing(from, 'l') : '';
-  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button>${live ? controls(r) : ''}</div>`
+  return `<div class="dg-bar"><button class="dg-back" data-back="${team ? esc(r.group) : ''}">${ICONS.arrow}${team ? 'Team' : 'Delegation'}</button>${live ? controls(r) : ''}</div>`
     + `<section class="dg-hero ${r.state}" style="${colours(r)}"><div class="dg-hero-main">`
     + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">${KINDS[r.kind]}${r.cached ? ' · saved map' : ''}</span></div>`
-    + `<h1>${esc(r.title)}</h1><p class="dg-sub">Started ${stamp(r.createdAt)}${picked}</p>`
+    + `<h1>${esc(r.title)}</h1><p class="dg-sub">Started ${stamp(r.createdAt)}${after}${picked}</p>`
     + `</div>`
     + `<div class="dg-relay big ${r.state}">${person(from, 80, { side: 'from', detail: r.askerModel || 'Delegator' })}${track(r)}`
-    + `${person(to, 80, { side: 'to', working: r.state === 'working', detail: `${r.model || 'Default model'}${r.effort ? ` · ${r.effort}` : ''}` })}${timeline(r)}</div></section>`
-    + `<div class="dg-facts">${fact('Time', elapsed(r), `${stamp(r.createdAt)} to ${isLive(r) ? 'now' : stamp(r.endedAt || r.createdAt)}`)}${tokensFact(r, from, to)}`
+    + `${person(to, 80, { side: 'to', working: r.state === 'working', detail: `${r.model || 'Default model'}${r.effort ? ` · ${r.effort}` : ''}` })}</div>${timeline(r)}</section>`
+    + `<div class="dg-facts">${fact('Time', elapsed([r]),`${stamp(r.createdAt)} to ${isLive(r) ? 'now' : stamp(r.endedAt || r.createdAt)}`)}${tokensFact(r, from, to)}`
     + `${fact('Folder', `<button class="dg-copy" data-folder="${esc(r.folder)}" data-tip="${tip(r.folder)}">${ICONS.folder}${esc(basename(r.folder))}</button>`, esc(r.folder))}${fact('Session', session, `${esc(to.name)}'s session`)}</div>`
     + outcome(r)
+    + reportCard(r)
     + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(r.thread.length, 'message')}${allImages(r).length ? ` · ${fmt.count(allImages(r).length, 'image')}` : ''}</span></header>`
     + `<div class="dg-thread">${r.thread.map((m, i) => message(m, r, i)).join('')}${thinking}${failure}${needsUser(r) ? `<div class="dg-reply">${card(r, true)}</div>` : ''}</div>`
     + '</section>';
@@ -272,12 +352,13 @@ function detailPage(r) {
 function draw() {
   if (!root) return;
   if (!records) {
-    root.innerHTML = `<div class="page-head"><h1>Delegation</h1></div><div class="dg-grid">${[0, 1, 2].map(() => skeleton('100%', '210px')).join('')}</div>`;
+    root.innerHTML = `<div class="page-head"><div>${HEADING}</div></div><div class="dg-grid">${[0, 1, 2].map(() => skeleton('100%', '210px')).join('')}</div>`;
     return;
   }
   const open = records.find(r => r.id === openId);
-  if (!open) openId = null;
-  const html = open ? detailPage(open) : listPage();
+  const member = records.find(r => r.group && r.group === openId);
+  if (!open && !member) openId = null;
+  const html = open ? detailPage(open) : member ? teamPage(teamOf(member)) : listPage();
   keepTyping(root, () => { root.innerHTML = html; });
   if (zoom && modalOpen()) showZoom();
 }
@@ -319,10 +400,9 @@ export function mount(el) {
   draw();
   onSegment(root, 'dgview', value => { view = value; page = 0; draw(); });
   onPage(root, (_name, by) => { page += by; draw(); });
-  // A card holds its own buttons (merge, discard), so only a click outside them opens it.
-  on(root, 'click', '[data-open]', (job, e) => { if (!e.target.closest('button')) show(job.dataset.open); });
-  on(root, 'keydown', '[data-open]', (job, e) => { if (e.key === 'Enter' && e.target === job) show(job.dataset.open); });
-  on(root, 'click', '[data-back]', () => show(null));
+  on(root, 'click', '[data-open]', job => show(job.dataset.open));
+  on(root, 'keydown', '[data-open]', (job, e) => { if (e.key === 'Enter') show(job.dataset.open); });
+  on(root, 'click', '[data-back]', btn => show(btn.dataset.back || null));
   on(root, 'click', '[data-reply]', btn => sendReply(btn.closest('[data-ask]'), btn.dataset.reply));
   on(root, 'click', '[data-reply-send]', btn => { const ask = btn.closest('[data-ask]'); sendReply(ask, ask.querySelector('[data-reply-text]').value); });
   on(root, 'keydown', '[data-reply-text]', (input, e) => { if (e.key === 'Enter') sendReply(input.closest('[data-ask]'), input.value); });
@@ -339,6 +419,8 @@ export function mount(el) {
   on(root, 'click', '[data-copy-code]', btn => copy(btn.closest('.md-code').querySelector('code').textContent, 'Code copied'));
   on(root, 'click', '[data-more]', btn => { const key = btn.dataset.more; if (!expanded.delete(key)) expanded.add(key); draw(); });
   on(root, 'click', '[data-jump]', btn => {
+    // A dot on a team's timeline opens its job first.
+    if (btn.dataset.job !== openId) show(btn.dataset.job);
     const target = $(`#dg-m-${btn.dataset.jump}`, root);
     target.scrollIntoView({ block: 'center', behavior: 'smooth' });
     target.classList.add('flash');

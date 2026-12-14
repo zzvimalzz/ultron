@@ -7,6 +7,7 @@ const path = require('path');
 const readline = require('readline');
 const memory = require('./memory');
 const delegations = require('./delegations');
+const results = require('./results');
 const { CLIS } = require('./cli');
 const git = require('./git');
 const { object, text } = require('./schema');
@@ -40,9 +41,11 @@ function sender() {
 
 function crewTool() {
   const { crew, me } = self();
+  const record = results.tally(delegations.list());
   const lines = crew.agents.flatMap(a => [
     `- ${a.name}${me && a.id === me.id ? ' (you)' : ''}: ${a.tier} · ${a.model || 'default'}${a.effort ? `/${a.effort}` : ''} · ${a.status}`,
     ...(a.models?.length ? [`    models (effort levels): ${a.models.filter(m => m.id).map(m => `${m.id}${m.efforts.length ? ` (${m.efforts.join('/')})` : ''}`).join(', ') || 'default only'}`] : []),
+    ...(record[a.id] ? [`    jobs that went well this month: ${results.summary(record[a.id])}`] : []),
   ]);
   return lines.join('\n') || 'No agents yet. Open Ultron and add an account.';
 }
@@ -77,32 +80,70 @@ const availabilityOf = agent => readJson(AVAILABILITY_FILE, {}).accounts?.find(r
 const canTake = (agent, spec) => CAN_RUN_JOBS.includes(agent.tier) && (!spec.providers || spec.providers.includes(agent.provider));
 
 // "auto": the account with the most room for a job of this kind, by the forecast Ultron publishes each minute. Never the asker's
-// own account (the point is to use another one's room); one without usage figures only when none has room for sure.
-function pickAgent(crew, me, spec) {
+// own account (the point is to use another one's room); one without usage figures only when none has room for sure. `taken`
+// counts the jobs each account already has in this request: each gets one before any gets two. `unlike` lists providers to
+// avoid when another one has room: a review finds more when it doesn't share the author's blind spots. Accounts level on room
+// are told apart by how their jobs of this kind went this month. With `defer`, when none has room the one that is back soonest
+// is picked and the job waits for it.
+function pickAgent(crew, me, kind, taken, { unlike, defer }) {
+  const spec = delegations.KINDS[kind];
+  const record = results.tally(delegations.list());
+  const slotOf = agent => record[agent.id]?.[kind];
   const { updatedAt = 0, accounts: ranked = [] } = readJson(AVAILABILITY_FILE, {});
   const fresh = Date.now() - updatedAt < STALE_MS;
   const verdictOf = agent => (fresh && ranked.find(r => r.id === agent.id)?.verdicts?.[spec.hours]) || 'unknown';
   const order = [...(fresh ? ranked.map(r => r.id) : []), ...crew.agents.map(a => a.id)];
   const options = [...new Set(order)].map(id => crew.agents.find(a => a.id === id)).filter(a => a && canTake(a, spec) && a.id !== me?.id);
   const why = { go: `it has room for a ${spec.hours} h job`, tight: 'it has the most room, though little', unknown: 'no usage figures are available' };
-  for (const verdict of Object.keys(why)) {
-    const agent = options.find(a => verdictOf(a) === verdict);
-    if (agent) return { agent, why: why[verdict] };
-  }
-  throw new Error(options.length ? `No account has room for a ${spec.hours} h job right now: ${options.map(a => `${a.name} ${verdictOf(a) === 'paused' ? 'is paused' : 'should wait for its limit to reset'}`).join(', ')}.`
+  const verdicts = Object.keys(why);
+  const backOf = agent => (fresh && ranked.find(r => r.id === agent.id)?.backs?.[spec.hours]) || 0;
+  const withRoom = options.filter(a => why[verdictOf(a)]);
+  const apart = withRoom.filter(a => !unlike.includes(a.provider));
+  const [agent] = (apart.length ? apart : withRoom)
+    .sort((a, b) => (taken[a.id] || 0) - (taken[b.id] || 0) || verdicts.indexOf(verdictOf(a)) - verdicts.indexOf(verdictOf(b)) || results.rate(slotOf(b)) - results.rate(slotOf(a)));
+  if (agent) return { agent, why: [why[verdictOf(agent)], results.said(slotOf(agent), kind)].filter(Boolean).join(', and ') };
+  const later = defer && options.filter(a => backOf(a) > Date.now()).sort((a, b) => backOf(a) - backOf(b))[0];
+  if (later) return { agent: later, why: `no account has room now, and ${later.name} is back ${at(backOf(later))}`, notBefore: backOf(later) };
+  throw new Error(options.length ? `No account has room for a ${spec.hours} h job right now: ${options.map(a => `${a.name} ${verdictOf(a) === 'paused' ? 'is paused' : 'should wait for its limit to reset'}`).join(', ')}.${options.some(a => backOf(a) > Date.now()) ? ' Pass defer: true to hold the job until the first of them is back.' : ''}`
     : `No other account can take a ${spec.label.toLowerCase()} job.`);
 }
 
-function delegateTool({ to, kind, task, folder, model, effort }) {
-  const { crew, me } = self();
+// A time for an agent to tell the person.
+const at = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+const isAuto = to => !to || to.trim().toLowerCase() === 'auto';
+
+function namedAgent(crew, to) {
+  const agent = crew.agents.find(a => a.name.toLowerCase() === to.trim().toLowerCase() || a.id === to);
+  if (!agent) throw new Error(`No agent called "${to}". Agents: ${crew.agents.map(a => a.name).join(', ')}.`);
+  return agent;
+}
+
+// The jobs a new one waits for: earlier ones of the same request by their number, or any other by its id.
+function jobsBefore(after, seat) {
+  return [...new Set([].concat(after || []).map(String))].map(ref => {
+    if (/^\d+$/.test(ref)) {
+      if (Number(ref) < 1 || Number(ref) > seat) throw new Error(`after: "${ref}" must be the number of a job listed before this one.`);
+      return Number(ref);
+    }
+    const record = delegations.get(ref);
+    if (!record || ['failed', 'stopped'].includes(record.state)) throw new Error(record ? `${ref} ${record.state}, so nothing can come after it.` : `No delegation ${ref}.`);
+    return ref;
+  });
+}
+
+// Checks one job and settles who does it and with what, without creating anything. `planned` is the jobs checked before it.
+function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer, apart }, taken, planned) {
   const spec = delegations.KINDS[kind];
-  if (!spec) throw new Error(`Unknown kind "${kind}". Kinds: ${Object.keys(delegations.KINDS).join(', ')}.`);
-  const auto = !to || to.trim().toLowerCase() === 'auto';
-  const named = auto ? null : crew.agents.find(a => a.name.toLowerCase() === to.trim().toLowerCase() || a.id === to);
-  if (!auto && !named) throw new Error(`No agent called "${to}". Agents: ${crew.agents.map(a => a.name).join(', ')}.`);
+  if (!spec) throw new Error(`${kind ? `Unknown kind "${kind}"` : 'Each job needs a kind'}. Kinds: ${Object.keys(delegations.KINDS).join(', ')}.`);
+  if (!task?.trim()) throw new Error('Each job needs a task.');
+  const named = isAuto(to) ? null : namedAgent(crew, to);
   if (named && !CAN_RUN_JOBS.includes(named.tier)) throw new Error(`${named.name} is on a ${named.tier} plan and can't run jobs.`);
   if (named && !canTake(named, spec)) throw new Error(`${spec.label} needs ${spec.providers.map(p => PROVIDER_NAMES[p]).join(' or ')}; ${named.name} is ${PROVIDER_NAMES[named.provider]}.`);
-  const { agent, why } = named ? { agent: named } : pickAgent(crew, me, spec);
+  const before = jobsBefore(after, planned.length);
+  const unlike = kind === 'review' ? [...before.filter(Number.isInteger), ...(apart ? [apart] : [])].map(n => planned[n - 1].agent.provider) : [];
+  const { agent, why, notBefore } = named ? { agent: named } : pickAgent(crew, me, kind, taken, { unlike, defer });
+  if (!named) taken[agent.id] = (taken[agent.id] || 0) + 1;
   memory.refuseSecrets(task);
   const cwd = path.resolve(folder || process.cwd());
   if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error(`${cwd} isn't a folder.`);
@@ -110,16 +151,58 @@ function delegateTool({ to, kind, task, folder, model, effort }) {
   if (kind === 'implement' && !repo) throw new Error(`${cwd} isn't in a git repository with a commit. Implement works on a copy of one.`);
   const settings = jobSettings(agent, kind, { model, effort });
   // An explorer's map is reused for the same question about the same commit of a clean checkout.
-  const cacheKey = kind === 'explorer' && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
-  const record = delegations.create({ from: sender(), to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, ...settings });
-  const saved = cacheKey && delegations.cached(cacheKey);
-  if (saved) {
-    delegations.update(record.id, r => ({ ...delegations.post(r, 'delegate', 'result', saved), state: 'done', result: saved, cached: true, endedAt: Date.now() }));
-    return `${record.id} is answered from a saved map of this commit. Call delegation with id ${record.id} to read it.`;
-  }
+  const cacheKey = kind === 'explorer' && !before.length && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
   const strain = named && ['wait', 'paused'].includes(availabilityOf(named)?.verdicts?.[spec.hours]) && `${named.name} is short of room for it: ${availabilityOf(named).head}`;
-  const notes = [why && `Picked ${agent.name}: ${why}.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
-  return [`Started ${record.id}: ${spec.label} by ${agent.name} (${settings.model || 'default model'}${settings.effort ? `, ${settings.effort} effort` : ''}). Nothing reports back by itself: keep calling delegation with id ${record.id} and wait: true until it is done, then tell the user the answer.`, ...notes].join(' ');
+  const notes = [why && `Picked ${agent.name}: ${why}.`, notBefore && `It is queued and starts ${at(notBefore)}, when that limit resets.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
+  return { agent, spec, notes, before, fields: { to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, notBefore: notBefore || 0, ...settings } };
+}
+
+const VERIFY_TASK = 'Review the changes the job before yours made, using the git diff you are given. Start your answer with "Verdict: OK" or "Verdict: Problems", then the reasons, with files and lines.';
+const COMBINE_TASK = 'Two reviews of the same thing are given above. Combine them into one list of problems, most serious first. Keep only what you can confirm in the files, and say where they disagreed.';
+
+function delegateTool(args) {
+  const { crew, me } = self();
+  const asked = args.jobs || [args];
+  // The jobs that come with a verify or a second opinion are put after the jobs asked for, so their numbers stay as given.
+  const wanted = [...asked];
+  for (const [i, job] of asked.entries()) {
+    if (job.verify && job.kind !== 'implement') throw new Error('verify only applies to an implement job.');
+    if (job.second_opinion && job.kind !== 'review') throw new Error('second_opinion only applies to a review job.');
+    if (job.verify) wanted.push({ kind: 'review', task: VERIFY_TASK, folder: job.folder, after: String(i + 1) });
+    if (job.second_opinion) {
+      wanted.push({ kind: 'review', task: job.task, folder: job.folder, defer: job.defer, apart: i + 1 });
+      wanted.push({ kind: 'review', task: COMBINE_TASK, folder: job.folder, after: [String(i + 1), String(wanted.length)] });
+    }
+  }
+  if (!asked.length || wanted.length > delegations.MAX_JOBS) throw new Error(`Give between 1 and ${delegations.MAX_JOBS} jobs${wanted.length > asked.length ? ' (verify and second_opinion add jobs)' : ''}.`);
+  const budget = Number(args.budget || 0);
+  if (!(budget >= 0)) throw new Error('budget is a number of tokens.');
+  const taken = {};
+  for (const { to } of wanted.filter(job => !isAuto(job.to))) {
+    const { id } = namedAgent(crew, to);
+    taken[id] = (taken[id] || 0) + 1;
+  }
+  // Every job is checked before any is created, so one bad job starts none.
+  const jobs = [];
+  for (const job of wanted) jobs.push(planJob(crew, me, job, taken, jobs));
+  const group = jobs.length > 1 ? delegations.newTeam() : '';
+  const records = [];
+  for (const [seat, job] of jobs.entries()) {
+    const after = job.before.map(ref => (typeof ref === 'number' ? records[ref - 1].id : ref));
+    const record = delegations.create({ from: sender(), group, seat: seat + 1, after, budget, ...job.fields });
+    const saved = record.cacheKey && delegations.cached(record.cacheKey);
+    if (saved) delegations.update(record.id, r => ({ ...delegations.post(r, 'delegate', 'result', saved), state: 'done', result: saved, cached: true, endedAt: Date.now() }));
+    records.push({ ...record, saved: Boolean(saved) });
+  }
+  const who = ({ agent, spec, fields }) => `${spec.label} by ${agent.name} (${fields.model || 'default model'}${fields.effort ? `, ${fields.effort} effort` : ''})`;
+  const waitFor = id => `Nothing reports back by itself: keep calling delegation with id ${id} and wait: true until it is done, then tell the user the answer.`;
+  if (!group) {
+    const [record] = records;
+    if (record.saved) return `${record.id} is answered from a saved map of this commit. Call delegation with id ${record.id} to read it.`;
+    return [`Started ${record.id}: ${who(jobs[0])}. ${waitFor(record.id)}`, ...jobs[0].notes].join(' ');
+  }
+  const lines = records.map((r, i) => [`- ${r.id}: ${who(jobs[i])}${r.after.length ? `, after ${r.after.join(' and ')}` : ''}${r.saved ? ', answered from a saved map' : ''}.`, ...jobs[i].notes].join(' '));
+  return [`Started team ${group}:`, ...lines, waitFor(group)].join('\n');
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -127,16 +210,24 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const asksCaller = record => record.state === 'waiting' && record.question.for === 'delegator';
 const questionOf = record => `asks: "${record.question.text}"${record.question.options.length ? ` (options: ${record.question.options.join(' / ')})` : ''}`;
 
+// What the delegate said about its own answer, as a line under it.
+function reportLine({ report }) {
+  const parts = report && [report.confidence && `Confidence: ${report.confidence}`, report.files.length && `Files: ${report.files.join(', ')}`, report.open.length && `Not checked: ${report.open.join('; ')}`].filter(Boolean);
+  return parts?.length ? `\n\n${parts.join(' · ')}` : '';
+}
+
 function describeJob(record, crew) {
   const name = crew.agents.find(a => a.id === record.to)?.name || 'An account';
   const head = `${record.id} · ${delegations.KINDS[record.kind].label} by ${name} (${record.model || 'default model'}${record.effort ? `, ${record.effort}` : ''}) · ${record.state}`;
-  if (record.state === 'done') return `${head}\n\n${record.result.slice(0, delegations.INLINE_CHARS)}${record.resultFile ? `\n\n(Cut short. Full answer: ${record.resultFile})` : ''}`;
+  if (record.state === 'done') return `${head}\n\n${record.result.slice(0, delegations.INLINE_CHARS)}${record.resultFile ? `\n\n(Cut short. Full answer: ${record.resultFile})` : ''}${reportLine(record)}`;
   if (record.state === 'failed') return `${head}\n\n${record.error || 'It failed.'}`;
   if (record.approval === 'pending') return `${head}\n\nWaiting for the user to approve it in Ultron.`;
+  if (record.state === 'queued' && record.notBefore > Date.now()) return `${head}\n\nWaits for its limit to reset: it starts ${at(record.notBefore)}.`;
+  if (record.state === 'queued' && record.after.length && !record.startedAt) return `${head}\n\nStarts once ${record.after.join(' and ')} ${record.after.length > 1 ? 'are' : 'is'} done.`;
   if (record.state === 'held') return `${head}\n\nPaused. Call delegation_control with action resume to carry on.`;
   if (asksCaller(record)) return `${head}\n\n${name} ${questionOf(record)}\nAnswer it with delegation_answer, or pass it to the user with ask_user.`;
   if (record.state === 'waiting') return `${head}\n\n${name} ${questionOf(record)}\nWaiting for the user to answer.`;
-  if (record.state === 'stopped') return head;
+  if (record.state === 'stopped') return record.stopReason ? `${head}\n\n${record.stopReason}` : head;
   return `${head}\n\nStill running. Call delegation with this id and wait: true to keep waiting.`;
 }
 
@@ -144,17 +235,20 @@ async function delegationTool({ id, wait }) {
   const { crew, me } = self();
   if (!id) {
     const mine = delegations.list().filter(r => !me || r.from.agent === me.id).sort((a, b) => b.createdAt - a.createdAt).slice(0, 8);
-    return mine.map(r => describeJob(r, crew).split('\n')[0]).join('\n') || 'No delegations yet.';
+    return mine.map(r => `${describeJob(r, crew).split('\n')[0]}${r.report?.summary ? ` — ${r.report.summary}` : ''}`).join('\n') || 'No delegations yet.';
   }
-  let record = delegations.get(id);
-  if (!record) throw new Error(`No delegation ${id}.`);
+  // The id of one job, or of a team: then the wait is for all of them.
+  const read = () => { const one = delegations.get(id); return one ? [one] : delegations.team(id); };
+  let jobs = read();
+  if (!jobs.length) throw new Error(`No delegation ${id}.`);
+  const moving = r => delegations.ACTIVE.includes(r.state) && r.state !== 'held';
   const deadline = Date.now() + WAIT_MS;
-  while (wait && delegations.ACTIVE.includes(record.state) && record.state !== 'held' && !asksCaller(record) && Date.now() < deadline) {
+  while (wait && jobs.some(moving) && !jobs.some(asksCaller) && Date.now() < deadline) {
     await sleep(1000);
-    record = delegations.get(id);
+    jobs = read();
   }
-  if (delegations.FINISHED.includes(record.state)) delegations.update(id, () => ({ told: true }));
-  return describeJob(record, crew);
+  for (const r of jobs.filter(r => delegations.FINISHED.includes(r.state))) delegations.update(r.id, () => ({ told: true }));
+  return jobs.map(r => describeJob(r, crew)).join('\n\n---\n\n');
 }
 
 function delegationReply({ id, text }) {
@@ -299,19 +393,29 @@ function checkInbox() {
     : 'No new messages.';
 }
 
+const JOB_FIELDS = {
+  to: text('Agent name from crew, only if the user asked for that account. Leave empty or "auto" and Ultron picks the account with the most room.'),
+  kind: { type: 'string', enum: Object.keys(delegations.KINDS), description: "explorer maps a folder or repo, review checks code or a change, plan plans work (all read-only). implement changes code on its own branch in a copy of the repo, after the user approves, and the user merges it. generate makes images and needs ChatGPT." },
+  task: text('The goal, what to hand back, and what is out of scope, with the files or change it is about. The other agent sees only this, not your conversation, so a vague line gets vague work.'),
+  folder: text('Folder to work in; defaults to yours'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
+  after: { type: 'array', items: { type: 'string' }, description: 'Start only once all of these jobs are done, and be given their answers, and how to read any changes they have not merged: delegation ids, or in jobs the numbers (1, 2, 3) of ones listed earlier. A last job after several others combines their answers.' },
+  defer: { type: 'boolean', description: 'If no account has room now, hold the job until the one that is back soonest has room, instead of refusing it. The job then starts by itself, so do not wait for it: tell the user when it will start.' },
+  second_opinion: { type: 'boolean', description: 'Only for review: also give the same review to an account on another provider, then a last job combines the two, keeping what it can confirm. Counts as three jobs.' },
+  verify: { type: 'boolean', description: 'Only for implement: also start a read-only review of its changes, on another provider when one has room. It starts when the implement job is done and counts as one of the jobs.' },
+};
+
 const TOOLS = [
   { name: 'crew', run: crewTool, inputSchema: object(),
     description: 'List the AI agents on this PC, their plan and model, and who is working right now.' },
   { name: 'availability', run: availabilityTool, inputSchema: object(),
     description: 'Which account has usage room right now, best first: each limit, its forecast, and whether a job of 30 min to 4 h fits. Call when the user asks which account to use, whether one is free, or how much usage is left.' },
   { name: 'delegate', run: delegateTool, inputSchema: object({
-    to: text('Agent name from crew, only if the user asked for that account. Leave empty or "auto" and Ultron picks the account with the most room.'),
-    kind: { type: 'string', enum: Object.keys(delegations.KINDS), description: "explorer maps a folder or repo, review checks code or a change, plan plans work (all read-only). implement changes code on its own branch in a copy of the repo, after the user approves, and the user merges it. generate makes images and needs ChatGPT." },
-    task: text('What you need, with the files or change it is about. The other agent sees only this, not your conversation.'),
-    folder: text('Folder to work in; defaults to yours'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
-  }, ['kind', 'task']),
-    description: "Give a job to another account's agent, which runs on that account's own plan. Returns an id at once. The job does not report back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
-  { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate; leave empty to list yours'), wait: { type: 'boolean', description: `Wait up to ${WAIT_MS / 1000} seconds for it to finish` } }),
+    ...JOB_FIELDS,
+    jobs: { type: 'array', maxItems: delegations.MAX_JOBS, items: object(JOB_FIELDS, ['kind', 'task']), description: 'Several jobs to start as one team, instead of the fields above; each has its own.' },
+    budget: { type: 'number', description: 'The most tokens all the jobs of this request may use together; Ultron stops them when they pass it. Counts every token the delegates use, cache reads included, so give a generous number. Leave empty for no limit.' },
+  }),
+    description: "Give a job, or up to four at once, to other accounts' agents, which run on their own plans. One job is enough for most things; use several (jobs) only for parts that are independent, each with its own scope, or to chain them with after. Returns an id at once (a team id for several). Nothing reports back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
+  { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate (a job or a team); leave empty to list yours'), wait: { type: 'boolean', description: `Wait up to ${WAIT_MS / 1000} seconds for it to finish` } }),
     description: 'Check a delegated job, or read its answer once done.' },
   { name: 'delegation_reply', run: delegationReply, inputSchema: object({ id: text('A finished delegation'), text: text('The follow-up; only this is sent, the agent remembers the rest') }, ['id', 'text']),
     description: 'Send a follow-up to a finished delegation. The same session carries on, so nothing is repeated.' },
@@ -351,7 +455,7 @@ function instructions() {
   return [
     `Ultron Hub connects you to the other AI agents on this PC (${crew.agents.map(a => a.name).join(', ') || 'none yet'}).`,
     `This device's memory vault is ${memoryDir()}. Call context at the start, recall before work that may have history, and remember outcomes (kind: session) and decisions before you finish. Follow PROTOCOL.md in the vault.`,
-    'Use the crew tool to see who else is here, and availability to see which account has usage room. Use delegate to give another account a job (explore, review, plan, implement or generate; leave `to` empty and Ultron picks the account with room, or name one if the user asked) and delegation to read the answer. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
+    'Use the crew tool to see who else is here, and availability to see which account has usage room. Use delegate to give another account a job (explore, review, plan, implement or generate; leave `to` empty and Ultron picks the account with room, or name one if the user asked), or several at once with `jobs` (`after` chains them), and delegation to read the answer. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
   ].join('\n');
 }
 
