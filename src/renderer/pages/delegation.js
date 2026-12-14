@@ -227,7 +227,7 @@ function emptyState() {
   const [one, two] = app.config.accounts.slice(0, 2).map(a => ({ ...a, mascot: { ...a.mascot, eyes: 'sleepy' } }));
   const sleepers = one ? `<div class="dg-sleep">${mascotSVG(one, 56)}<span class="dg-zz">z</span><span class="dg-flat"></span>${two ? mascotSVG(two, 56) : ''}</div>` : '';
   return `<div class="dg-empty">${sleepers}<b>${view === 'active' ? 'All quiet' : 'No history yet'}</b>`
-    + `${view === 'active' ? howTo + button('All features', { attrs: 'data-help' }) : '<span>Jobs move here after half an hour without activity.</span>'}</div>`;
+    + `${view === 'active' ? howTo : '<span>Jobs move here after half an hour without activity.</span>'}</div>`;
 }
 
 function showHelp() {
