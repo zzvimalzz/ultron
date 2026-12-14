@@ -626,7 +626,8 @@ runnable('failing tests go back to the delegate, up to twice, and a script the d
   fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
   // The first run writes a bad file; a run that finds the file already there writes a good one.
   fakeCli(bin, 'claude', 'more > "%~dp0prompt.txt"\r\necho run>> "%~dp0runs.txt"\r\nif exist "%~dp0stubborn" (echo bad> "%CD%\\feature.txt") else if exist "%CD%\\feature.txt" (echo good> "%CD%\\feature.txt") else (echo bad> "%CD%\\feature.txt")\r\n'
-    + 'if exist "%~dp0rewrite" echo {"scripts":{"test":"node -e 1"}}> "%CD%\\package.json"\r\necho {"result":"Done.","is_error":false}\r\n');
+    + 'if exist "%~dp0rewrite" echo {"scripts":{"test":"node -e 1"}}> "%CD%\\package.json"\r\n'
+    + 'if exist "%~dp0addpre" echo {"scripts":{"test":"node check.js","pretest":"node -e 1"}}> "%CD%\\package.json"\r\necho {"result":"Done.","is_error":false}\r\n');
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
   for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
   const { repo, git } = makeRepo('gate-repo');
@@ -668,6 +669,12 @@ runnable('failing tests go back to the delegate, up to twice, and a script the d
   assert.deepStrictEqual([changed.state, changed.tests], ['done', null]);
   assert.match(changed.result, /Tests: not run, because the delegate changed the test script/);
   runner.discard(changed.id);
+  fs.rmSync(path.join(bin, 'rewrite'));
+
+  fs.writeFileSync(path.join(bin, 'addpre'), '');
+  const hooked = await run();
+  assert.deepStrictEqual([hooked.state, hooked.tests], ['done', null], 'a pretest hook the delegate added is not run either');
+  runner.discard(hooked.id);
 });
 
 test('how jobs went this month tells apart accounts with the same room, and is shown in crew', async () => {
@@ -786,6 +793,9 @@ test('a job that finds no account with room waits for the one that is back soone
     assert.match(text(refused), /should wait for its limit to reset.* Pass defer: true/);
     const started = text(await caller.tool('delegate', { kind: 'review', task: 'Check it later', defer: true }));
     assert.match(started, /Picked W3: no account has room now, and W3 is back .*It is queued and starts /);
+    assert.match(started, /do not wait for it/, 'a job that starts later is not waited for');
+    const trio = text(await caller.tool('delegate', { kind: 'review', task: 'Twice over', second_opinion: true, defer: true }));
+    assert.match(trio, /Started team g-/, 'the jobs that come with a second opinion wait for room too');
     const job = store.list().find(r => r.title === 'Check it later');
     assert.deepStrictEqual([job.to, job.state], ['w3', 'queued']);
     assert.ok(job.notBefore > Date.now() && job.notBefore < Date.now() + 2.1 * 3600 * 1000);

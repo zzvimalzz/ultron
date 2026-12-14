@@ -168,10 +168,10 @@ function delegateTool(args) {
   for (const [i, job] of asked.entries()) {
     if (job.verify && job.kind !== 'implement') throw new Error('verify only applies to an implement job.');
     if (job.second_opinion && job.kind !== 'review') throw new Error('second_opinion only applies to a review job.');
-    if (job.verify) wanted.push({ kind: 'review', task: VERIFY_TASK, folder: job.folder, after: String(i + 1) });
+    if (job.verify) wanted.push({ kind: 'review', task: VERIFY_TASK, folder: job.folder, defer: job.defer, after: String(i + 1) });
     if (job.second_opinion) {
       wanted.push({ kind: 'review', task: job.task, folder: job.folder, defer: job.defer, apart: i + 1 });
-      wanted.push({ kind: 'review', task: COMBINE_TASK, folder: job.folder, after: [String(i + 1), String(wanted.length)] });
+      wanted.push({ kind: 'review', task: COMBINE_TASK, folder: job.folder, defer: job.defer, after: [String(i + 1), String(wanted.length)] });
     }
   }
   if (!asked.length || wanted.length > delegations.MAX_JOBS) throw new Error(`Give between 1 and ${delegations.MAX_JOBS} jobs${wanted.length > asked.length ? ' (verify and second_opinion add jobs)' : ''}.`);
@@ -195,7 +195,9 @@ function delegateTool(args) {
     records.push({ ...record, saved: Boolean(saved) });
   }
   const who = ({ agent, spec, fields }) => `${spec.label} by ${agent.name} (${fields.model || 'default model'}${fields.effort ? `, ${fields.effort} effort` : ''})`;
-  const waitFor = id => `Nothing reports back by itself: keep calling delegation with id ${id} and wait: true until it is done, then tell the user the answer.`;
+  const later = jobs.some(job => job.fields.notBefore);
+  const waitFor = id => (later ? `Part of this starts by itself later, so do not wait for it: tell the user when it starts, and read it with delegation id ${id} then.`
+    : `Nothing reports back by itself: keep calling delegation with id ${id} and wait: true until it is done, then tell the user the answer.`);
   if (!group) {
     const [record] = records;
     if (record.saved) return `${record.id} is answered from a saved map of this commit. Call delegation with id ${record.id} to read it.`;
