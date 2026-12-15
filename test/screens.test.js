@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { writeFixtureHome } = require('./fixtures');
+const { writeDelegationFixture, writeFixtureHome } = require('./fixtures');
 
 const ROOT = path.join(__dirname, '..');
 // In plain Node the electron package is just the path to its executable.
@@ -30,6 +30,9 @@ const STEPS = [
   ]),
   step('skill', `${click('[data-page="settings"]')} ${click('[data-skill-new]')} ${count('#modal textarea')}`),
   step('help', `${click('[data-page="delegation"]')} ${click('#page-delegation [data-help]')} ${count('#drawer .dg-help-item')}`),
+  step('open-conversations', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); ${click('#page-delegation [data-seg="dgview"] [data-value="chats"]')} ${count('#page-delegation .dg-chat-row')}`),
+  step('conversation', `${click('#page-delegation .dg-chat-row')} ${count('#page-delegation .dg-msg')}`),
+  step('conversation-job', `${click('#page-delegation .dg-tag')} ${count('#page-delegation .dg-thread .dg-msg')}`),
 ];
 
 test('every screen opens without an error', async t => {
@@ -37,6 +40,7 @@ test('every screen opens without an error', async t => {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const home = path.join(temp, 'home');
   writeFixtureHome(home, { days: 10 });
+  writeDelegationFixture(home, { from: 'one', to: 'two' });
   const userData = path.join(temp, 'data');
   const out = path.join(temp, 'out');
   fs.mkdirSync(userData, { recursive: true });

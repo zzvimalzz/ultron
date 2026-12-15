@@ -49,7 +49,7 @@ const CONTROLS = [
   ['Merge or discard', 'When it finishes, merge the changes into your project or throw them away.'],
   ['Pause or stop', 'Open a running job and use the buttons at the top.'],
   ['Answer questions', 'A job can ask you something. It shows under “Needs you”, and you answer there.'],
-  ['Whole conversation', 'Use “Latest conversation” on the list, or the button at the top of a job: every job of the chat in one scrolling page, a page at a time, newest last.'],
+  ['Whole conversation', 'Open Conversations on the list, or use the button at the top of a job: every job of the chat in one scrolling page, a page at a time, newest last.'],
 ];
 const WORDS = [
   ['Delegator', 'The account you asked, which hands the job over.'],
@@ -256,19 +256,34 @@ function showHelp() {
     + '</div>', { title: 'How Delegation works' });
 }
 
+// The chats that handed out more than one job, the most recently active first. A chat with one job is just that job.
+const chats = () => [...new Set(records.map(channelKey))].map(key => records.filter(r => channelKey(r) === key)).filter(jobs => jobs.length > 1)
+  .sort((a, b) => Math.max(...b.map(lastSeen)) - Math.max(...a.map(lastSeen)));
+const chatNames = jobs => {
+  const names = [...new Set([jobs[0].from.agent, ...jobs.map(r => r.to)])].map(id => accountFor(id).name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+};
+
+function chatRows(rows) {
+  if (!rows.length) return '<p class="dg-empty-note">A chat that hands out more than one job shows here as one conversation.</p>';
+  return `<div class="dg-chats">${rows.map(jobs => `<button class="dg-chat-row" data-chat="${esc(channelKey(jobs[0]))}"><span class="dg-tone ${toneOf(faceOf(jobs))}"><i></i></span>`
+    + `<b>${esc(chatNames(jobs))}</b><span>${fmt.count(jobs.length, 'job')} · ${fmt.count(jobs.reduce((n, r) => n + r.thread.length, 0), 'message')}</span>`
+    + `<small>${fmt.ago(Math.max(...jobs.map(lastSeen)))}</small></button>`).join('')}</div>`;
+}
+
 function listPage() {
   const all = teams();
   const active = all.filter(jobs => jobs.some(isActive));
-  const paged = paginate(view === 'active' ? active : all.filter(jobs => !jobs.some(isActive)), page, PAGE_SIZE);
+  const rows = view === 'chats' ? chats() : view === 'active' ? active : all.filter(jobs => !jobs.some(isActive));
+  const paged = paginate(rows, page, PAGE_SIZE);
   const asking = all.flatMap(asksOf);
-  const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History']]);
+  const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History'], ['chats', 'Conversations']]);
   const group = (label, rows) => (rows.length ? `<div class="dg-group">${label}<span>${rows.length}</span></div>${grid(rows)}` : '');
   const board = view === 'active' ? group('Running', paged.rows.filter(jobs => jobs.some(isLive))) + group('Recently finished', paged.rows.filter(jobs => !jobs.some(isLive))) : grid(paged.rows);
-  const latest = records.find(r => r.askerSession);
-  const whole = latest && channelOf(latest).length > 1 ? button('Latest conversation', { kind: 'sm', attrs: `data-chat="${esc(channelKey(latest))}"` }) : '';
-  return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${view === 'active' ? summary() : '<span>Everything that has been quiet for half an hour</span>'}</p></div><div class="dg-ctl">${whole}${segmented('dgview', views, view)}</div></div>`
+  const about = { active: summary, history: () => '<span>Everything that has been quiet for half an hour</span>', chats: () => '<span>Every job of a chat in one conversation</span>' }[view]();
+  return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${about}</p></div>${segmented('dgview', views, view)}</div>`
     + (asking.length ? `<div class="dg-needs"><span class="dg-label">Needs you</span>${asking.map(r => card(r)).join('')}</div>` : '')
-    + (paged.rows.length ? board : emptyState()) + pager('dg', paged);
+    + (view === 'chats' ? chatRows(paged.rows) : paged.rows.length ? board : emptyState()) + pager('dg', paged);
 }
 
 const grid = rows => `<div class="dg-grid">${rows.map(jobCard).join('')}</div>`;
@@ -434,7 +449,6 @@ function channelPage(jobs) {
   chatPages = shown.pages;
   chatPage = shown.page === shown.pages - 1 ? null : shown.page;
   const latest = chatPage === null;
-  const names = [...new Set([jobs[0].from.agent, ...jobs.map(r => r.to)])].map(id => accountFor(id).name);
   let day = '';
   const rows = shown.rows.map(([m, r, i]) => {
     const today = fmt.dm(m.t);
@@ -446,7 +460,7 @@ function channelPage(jobs) {
   const asks = jobs.filter(needsUser).map(r => `<div class="dg-reply">${card(r, true)}</div>`);
   return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button></div>`
     + `<section class="dg-hero chat"><div class="dg-hero-main"><div class="dg-hero-tags"><span class="dg-kind">Whole conversation</span></div>`
-    + `<h1>${esc(names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0])}</h1>`
+    + `<h1>${esc(chatNames(jobs))}</h1>`
     + `<p class="dg-sub">${fmt.count(jobs.length, 'job')} · ${fmt.count(entries.length, 'message')} · started ${stamp(entries[0][0].t)}</p></div>`
     + `<div class="dg-chips">${[...jobs].sort((a, b) => a.createdAt - b.createdAt).map(r => `<button class="dg-chip" data-open="${esc(r.id)}"><span class="dg-tone ${toneOf(r)}"><i></i></span>${esc(kindOf(r))}<small>${esc(accountFor(r.to).name)}</small></button>`).join('')}</div></section>`
     + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(entries.length, 'message')}</span></header>`
