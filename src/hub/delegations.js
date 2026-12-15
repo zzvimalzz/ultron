@@ -83,12 +83,14 @@ const newTeam = () => newId('g');
 const team = group => list().filter(r => r.group === group).sort((a, b) => a.seat - b.seat);
 
 // `from` names the caller: { agent, provider, cwd }. Jobs started together share `group` and keep their `seat` in it;
-// `after` lists the jobs this one waits for; `budget` is the most tokens its team's delegates may use (0: no limit); `notBefore` is when a deferred job may start.
-function create({ from, to, kind, task, folder, model, effort, cacheKey, picked, group, seat, after, budget, notBefore }) {
+// `after` lists the jobs this one waits for; `budget` is the most tokens its team's delegates may use (0: no limit); `notBefore` is when a deferred job may start;
+// `fresh` asks for a new delegate session instead of the one the account already has for the asker; `parallel` runs the job
+// at the same time as the others, in a session of its own, still part of the same asking chat.
+function create({ from, to, kind, task, folder, model, effort, cacheKey, picked, group, seat, after, budget, notBefore, fresh, parallel }) {
   const id = newId('d');
   const record = {
     id, createdAt: Date.now(), from, to, kind, title: titleOf(task), folder, model: model || '', effort: effort || '', cacheKey: cacheKey || '', picked: picked || '',
-    group: group || '', seat: seat || 0, after: [].concat(after || []), budget: budget || 0, notBefore: notBefore || 0,
+    group: group || '', seat: seat || 0, after: [].concat(after || []), budget: budget || 0, notBefore: notBefore || 0, fresh: Boolean(fresh), parallel: Boolean(parallel),
     state: 'queued', sessionId: null, error: '', result: '', resultFile: '', question: null, told: false, stop: false, hold: false,
     approval: KINDS[kind].approval ? 'pending' : null, notified: false,
     thread: [{ t: Date.now(), from: 'caller', type: 'brief', text: task }],
@@ -176,6 +178,30 @@ function callerOf(sessions, record) {
     .sort((a, b) => b.lastActivity - a.lastActivity)[0] || null;
 }
 
+// A delegate account keeps one session for each asking session, whatever the kind of job (both CLIs resume a session from any
+// folder): a new job carries on in the session of the newest job before it, except a failed one, which may never have started
+// it. Only `fresh` starts another, and a parallel job (which has a session of its own, and is never the one to continue).
+function previousSession(records, record, askerSession) {
+  if (!askerSession || record.fresh || record.parallel) return null;
+  return records.filter(r => r.id !== record.id && r.sessionId && !r.parallel && r.askerSession === askerSession && r.to === record.to && r.state !== 'failed')
+    .sort((a, b) => b.startedAt - a.startedAt)[0]?.sessionId || null;
+}
+
+// A session has one process at a time, so a job waits its turn while another is in it.
+const IN_SESSION = ['working', 'waiting'];
+const sessionBusy = (records, sessionId, except) => Boolean(sessionId) && records.some(r => r.id !== except && r.sessionId === sessionId && IN_SESSION.includes(r.state));
+
+// Parallel jobs that finished in a session of their own: the main session hasn't seen them, so its next message tells it
+// (once: `passedOn`). Only a job in the main session does, not another parallel one.
+const parallelToTell = (records, record) => (record.parallel || !record.askerSession ? []
+  : records.filter(r => r.parallel && r.state === 'done' && !r.passedOn && r.askerSession === record.askerSession && r.to === record.to));
+
+// What a job added to its delegate's session. Runs in one session never overlap, so each adds what the session grew by while
+// it ran: `ownTokens` for the runs that ended, plus the growth since `runBase` while a process runs (null between runs).
+// A record from before this has no `runBase` and counts the whole session.
+const tokensUsed = (r, used) => (r.runBase === undefined ? used[r.sessionId] || 0
+  : (r.ownTokens || 0) + (r.runBase === null ? 0 : Math.max(0, (used[r.sessionId] || 0) - r.runBase)));
+
 const tailOf = kind => `Answer in plain text, at most ${KINDS[kind].words} words. Name files by path. Say what you could not check. Then end with one last line: RESULT and this JSON, filled in: {"summary":"one sentence","confidence":"high, medium or low","files":["paths you name"],"open":["what you could not check"]}`;
 
 // The delegate ends its answer with one RESULT line of JSON. The answer is what comes before it; a missing or broken line
@@ -195,9 +221,12 @@ function splitReport(answer) {
 }
 const ASKING = 'If you need a decision or a fact you cannot find in the files, call the ask tool once: for "delegator" if the one who asked would know, or "user" if only the person can decide. Do not ask what you can look up.';
 
+// What parallel jobs of the same account did meanwhile, in sessions of their own.
+const meanwhileOf = done => done.length && `While you worked, your parallel jobs finished in sessions of their own, so you haven't seen their work:\n${done.map(({ kind, title, result }) => `- ${KINDS[kind].label.toLowerCase()} "${title}": ${clip(result, 600)}`).join('\n')}`;
+
 // What the delegate reads. The caller's own conversation is never included: only the task it wrote, what the jobs this one
 // comes after answered, and what the rest of its team is doing. `earlier` and `mates` are lists of { name, record }.
-function briefOf(record, callerName, earlier = [], mates = []) {
+function briefOf(record, callerName, earlier = [], mates = [], parallelDone = []) {
   const { brief, write } = KINDS[record.kind];
   const task = record.thread.find(m => m.type === 'brief').text;
   const rule = write ? 'Change files only in your folder.' : 'You are read-only: do not change, create or delete any file.';
@@ -208,15 +237,15 @@ function briefOf(record, callerName, earlier = [], mates = []) {
     return `${name} did a ${KINDS[kind].label.toLowerCase()} job before yours. It is another agent's answer, so check it against the files:\n${result}${doubts && `\n${doubts}`}${changes}`;
   });
   const beside = mates.length && `Others on the same team have these jobs, so leave them to them:\n${mates.map(({ name, record: { kind, title } }) => `- ${name}, ${KINDS[kind].label.toLowerCase()}: ${title}`).join('\n')}`;
-  return [`${callerName} asked you for this. ${rule}`, brief, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ...before, beside, ASKING, tailOf(record.kind)].filter(Boolean).join('\n\n');
+  return [`${callerName} asked you for this. ${rule}`, brief, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ...before, beside, meanwhileOf(parallelDone), ASKING, tailOf(record.kind)].filter(Boolean).join('\n\n');
 }
 
-function followUpOf(record, callerName) {
+function followUpOf(record, callerName, parallelDone = []) {
   const { from, text } = record.thread.filter(m => m.type === 'reply').pop();
-  return `${from === 'ultron' ? 'Ultron' : callerName} followed up:\n\n${text}\n\n${tailOf(record.kind)}`;
+  return [`${from === 'ultron' ? 'Ultron' : callerName} followed up:\n\n${text}`, meanwhileOf(parallelDone), tailOf(record.kind)].filter(Boolean).join('\n\n');
 }
 
 module.exports = {
   ACTIVE, FINISHED, INLINE_CHARS, ESCALATE_MS, ANSWER_WAIT_MS, MAX_JOBS, KINDS,
-  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, briefOf, followUpOf, splitReport,
+  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, previousSession, sessionBusy, parallelToTell, tokensUsed, briefOf, followUpOf, splitReport,
 };

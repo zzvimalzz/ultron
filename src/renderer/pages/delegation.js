@@ -6,6 +6,7 @@ import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openDrawer, op
 import { api, accountById, state as app, toastError } from '../lib/state.js';
 
 const PAGE_SIZE = 12;
+const CHAT_SIZE = 30;
 const KINDS = { explorer: 'Explorer', review: 'Review', plan: 'Plan', implement: 'Implement', generate: 'Generate' };
 const STATES = { queued: 'Queued', working: 'Working', waiting: 'Asking', held: 'Paused', done: 'Done', failed: 'Failed', stopped: 'Stopped' };
 const LIVE = ['queued', 'working', 'waiting', 'held'];
@@ -37,6 +38,8 @@ const JOB_TYPES = [
 const EXTRAS = [
   { name: 'Check the work', text: 'Add this to a change. Ultron runs the project’s tests, and an account on another provider reviews it.', say: 'Implement this and verify it', flow: [['Working', 'work'], ['Tests passed', 'ok'], ['Review: OK', 'ok']] },
   { name: 'Second opinion', text: 'Two providers review the same thing, then a third job combines what they found.', say: 'Review this with a second opinion', flow: [['Claude reviews', 'ok'], ['ChatGPT reviews', 'ok'], ['Combined', 'ok']] },
+  { name: 'One session per account', text: 'An account you hand jobs to keeps one session for the whole chat, whatever the jobs are, so it remembers the earlier ones. Jobs for it go one at a time. A new session only starts when you ask.', say: 'Have ChatGPT review it, then ask it to fix what it found' },
+  { name: 'Side by side', text: 'Say so, and jobs for the same account run at the same time. Each gets a session of its own next to the main one, and the main one is told what they found when it carries on.', say: 'Have ChatGPT build the page and make the logo at the same time', flow: [['Build working', 'work'], ['Logo working', 'work']] },
   { name: 'Several at once', text: 'Up to four jobs in one request. Say “then” to make one wait for another’s answer.', say: 'Plan it, then implement the plan', flow: [['Plan done', 'ok'], ['Implement working', 'work']] },
   { name: 'Wait for room', text: 'If every account has used its limit, the job waits and starts by itself when the first one is back.', say: 'Review this, and wait if nobody has room', flow: [['Queued, starts Mon 4:15 pm', 'idle']] },
   { name: 'Set a spending cap', text: 'Ultron stops the jobs once they use more than you set.', say: 'Review this with a budget of 200k tokens', flow: [['Stopped: over 20k tokens', 'idle']] },
@@ -46,6 +49,7 @@ const CONTROLS = [
   ['Merge or discard', 'When it finishes, merge the changes into your project or throw them away.'],
   ['Pause or stop', 'Open a running job and use the buttons at the top.'],
   ['Answer questions', 'A job can ask you something. It shows under “Needs you”, and you answer there.'],
+  ['Whole conversation', 'Open Conversations on the list, or use the button at the top of a job: every job of the chat in one scrolling page, a page at a time, newest last.'],
 ];
 const WORDS = [
   ['Delegator', 'The account you asked, which hands the job over.'],
@@ -61,6 +65,8 @@ let records = null;
 let view = 'active';
 let page = 0;
 let openId = null;
+let chatPage = null;
+let chatPages = 1;
 let zoom = null;
 const expanded = new Set();
 
@@ -81,6 +87,7 @@ const toneOf = r => (needsUser(r) ? 'ask' : { queued: 'idle', working: 'work', w
 
 // A dot and a word, not a pill: the dot breathes while the job works.
 const stateName = r => (needsUser(r) ? 'Needs you' : r.state === 'done' && unmerged(r) ? 'To merge' : STATES[r.state]);
+const kindOf = r => `${KINDS[r.kind]}${r.parallel ? ' · Parallel' : ''}`;
 const status = r => `<span class="dg-status ${toneOf(r)}"><i></i>${stateName(r)}</span>`;
 
 // What the middle of the track shows once a job is not simply running.
@@ -123,7 +130,8 @@ const verdictOn = r => {
   return verdict ? ` · ${esc(accountFor(review.to).name)}'s review: ${esc(verdict)}` : '';
 };
 const testsOn = r => (r.tests ? ` · Tests ${r.tests.ok ? 'passed' : 'failed'}${r.tests.fixes ? ` after ${r.tests.fixes} fix${r.tests.fixes === 1 ? '' : 'es'}` : ''}` : '');
-const busy = r => r.state === 'working' || (r.state === 'queued' && !blocked(r));
+// A job waiting for the user's permission is not at work, so it has no dots and its delegate doesn't move.
+const busy = r => r.state === 'working' || (r.state === 'queued' && !blocked(r) && r.approval !== 'pending');
 
 // The delegates of a team, shoulder to shoulder where one delegate would stand.
 const crowd = (jobs, size) => `<span class="dg-crowd"><span>${jobs.map(r => `<span class="dg-mate${busy(r) ? ' working' : ''}">${mascotSVG(accountFor(r.to), size)}</span>`).join('')}</span><b>${jobs.length} jobs</b></span>`;
@@ -143,18 +151,21 @@ const WORK = /[\\/]\.ultron[\\/]work[\\/]/;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const IMAGE_LINE = /^\s*(?:[-*•]\s*)?(?:!\[[^\]]*\]\(([^)]+)\)|((?:[A-Za-z]:)?[\\/][^\n]+?\.(?:png|jpe?g|gif|webp)))\s*$/i;
 
-// A message as markup plus the pictures it carries: files a job saved, and lines that are only an image path or `![](path)`.
+// A message as markup plus the pictures it carries: the files its own "Saved:" list names (a later run lists the folder again,
+// so an earlier message keeps only the pictures that existed then), and lines that are only an image path or `![](path)`.
+const SAVED = /\n*Saved:\n([\s\S]*)$/;
+const isPicture = file => WORK.test(file) && IMAGE.test(file);
+
 function content(m, r) {
-  const saved = m.type === 'result' && r.files?.length;
-  const images = [];
+  const saved = m.type === 'result' && r.files?.length ? SAVED.exec(m.text) : null;
+  const images = saved ? saved[1].split('\n').map(line => line.trim()).filter(isPicture) : [];
   const kept = [];
-  for (const line of (saved ? m.text.replace(/\n*Saved:\n[\s\S]*$/, '') : m.text).split('\n')) {
+  for (const line of saved ? m.text.slice(0, saved.index).split('\n') : m.text.split('\n')) {
     const hit = line.match(IMAGE_LINE);
     const file = hit && (hit[1] || hit[2]);
-    if (file && WORK.test(file) && IMAGE.test(file)) images.push(file); else kept.push(line);
+    if (file && isPicture(file)) images.push(file); else kept.push(line);
   }
-  for (const file of saved ? r.files : []) if (!images.includes(file)) images.push(file);
-  return { html: markdown(kept.join('\n')), images };
+  return { html: markdown(kept.join('\n')), images: [...new Set(images)] };
 }
 
 const allImages = r => [...new Set(r.thread.flatMap(m => (SIDE[m.from] && m.type !== 'note' ? content(m, r).images : [])))];
@@ -172,7 +183,7 @@ function jobCard(jobs) {
   const sum = jobs.reduce((n, job) => n + job.tokens, 0);
   const sub = team ? esc([...new Set(jobs.map(job => accountFor(job.to).name))].join(', ')) : r.state === 'done' && r.report?.summary ? esc(r.report.summary) : deferred(r) ? `Waits for a limit to reset, starts ${startsAt(r)}` : modelLine(r);
   return `<div class="dg-job ${toneOf(r)}" data-open="${esc(team ? r.group : r.id)}" role="link" tabindex="0" style="${colours(r)}">`
-    + `<div class="dg-job-top">${status(r)}<span class="dg-kind">${team ? 'Team' : KINDS[r.kind]}</span></div>`
+    + `<div class="dg-job-top">${status(r)}<span class="dg-kind">${team ? 'Team' : kindOf(r)}</span></div>`
     + `<div class="dg-relay ${r.state}">${person(accountFor(r.from.agent), 44)}${track(r)}${team ? crowd(jobs, 40) : person(accountFor(r.to), 44, { working: busy(r) })}</div>`
     + `<div class="dg-job-body"><b>${esc(jobs[0].title)}</b><span>${sub}</span></div>`
     + `<div class="dg-job-foot"><span>${jobs.some(isLive) ? elapsed(jobs) : fmt.ago(Math.max(...jobs.map(lastSeen)))}</span><span>${sum ? fmt.tokens(sum) : '–'} tokens</span></div></div>`;
@@ -186,7 +197,7 @@ function approvalCard(r, answerOnly) {
   const asker = esc(accountFor(r.from.agent).name);
   const delegates = unique(writers.map(x => esc(accountFor(x.to).name))).join(' and ');
   const folders = unique(writers.map(x => x.folder)).map(folder => `<code title="${esc(folder)}">${esc(basename(folder))}</code>`).join(' and ');
-  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
+  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head" data-open="${esc(r.id)}" role="link" tabindex="0">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
     + `<p>${asker} wants ${delegates} to change files in ${folders}. ${writers.length > 1 ? 'Each job' : 'It'} works in a separate copy on its own branch, Ultron runs the project's tests there, and nothing in your files changes until you merge it.</p>`
     + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
 }
@@ -194,7 +205,7 @@ function approvalCard(r, answerOnly) {
 function askCard(r, answerOnly = false) {
   const choices = r.question.options.map(o => button(o, { kind: 'sm', attrs: `data-reply="${esc(o)}"` })).join('');
   return `<div class="dg-ask" data-ask="${esc(r.id)}">`
-    + `${answerOnly ? `<small class="dg-reply-label">Reply to ${esc(accountFor(r.to).name)}</small>` : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.to).name)} asks</small></span></div><p class="dg-quote">${esc(r.question.text)}</p>`}`
+    + `${answerOnly ? `<small class="dg-reply-label">Reply to ${esc(accountFor(r.to).name)}</small>` : `<div class="dg-ask-head" data-open="${esc(r.id)}" role="link" tabindex="0">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.to).name)} asks</small></span></div><p class="dg-quote">${esc(r.question.text)}</p>`}`
     + `${choices ? `<div class="dg-choices">${choices}</div>` : ''}`
     + `<div class="input-row"><input class="input" data-reply-text placeholder="Or type your own answer" aria-label="Your answer">${button('Send', { kind: 'primary', attrs: 'data-reply-send' })}</div></div>`;
 }
@@ -245,17 +256,35 @@ function showHelp() {
     + '</div>', { title: 'How Delegation works' });
 }
 
+// The chats that handed out more than one job, the most recently active first. A chat with one job is just that job.
+const chats = () => [...new Set(records.map(channelKey))].map(key => records.filter(r => channelKey(r) === key)).filter(jobs => jobs.length > 1)
+  .sort((a, b) => Math.max(...b.map(lastSeen)) - Math.max(...a.map(lastSeen)));
+const chatNames = jobs => {
+  const names = [...new Set([jobs[0].from.agent, ...jobs.map(r => r.to)])].map(id => accountFor(id).name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+};
+
+function chatRows(rows) {
+  if (!rows.length) return '<p class="dg-empty-note">A chat that hands out more than one job shows here as one conversation.</p>';
+  return `<div class="dg-chats">${rows.map(jobs => `<button class="dg-chat-row" data-chat="${esc(channelKey(jobs[0]))}"><span class="dg-tone ${toneOf(faceOf(jobs))}"><i></i></span>`
+    + `<b>${esc(chatNames(jobs))}</b><span>${fmt.count(jobs.length, 'job')} · ${fmt.count(jobs.reduce((n, r) => n + r.thread.length, 0), 'message')}</span>`
+    + `<small>${fmt.ago(Math.max(...jobs.map(lastSeen)))}</small></button>`).join('')}</div>`;
+}
+
 function listPage() {
   const all = teams();
   const active = all.filter(jobs => jobs.some(isActive));
-  const paged = paginate(view === 'active' ? active : all.filter(jobs => !jobs.some(isActive)), page, PAGE_SIZE);
+  // A job that needs you is shown once, in the Needs you strip, whose card opens it.
+  const rows = view === 'chats' ? chats() : view === 'active' ? active.filter(jobs => !jobs.every(needsUser)) : all.filter(jobs => !jobs.some(isActive));
+  const paged = paginate(rows, page, PAGE_SIZE);
   const asking = all.flatMap(asksOf);
-  const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History']]);
+  const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History'], ['chats', 'Conversations']]);
   const group = (label, rows) => (rows.length ? `<div class="dg-group">${label}<span>${rows.length}</span></div>${grid(rows)}` : '');
   const board = view === 'active' ? group('Running', paged.rows.filter(jobs => jobs.some(isLive))) + group('Recently finished', paged.rows.filter(jobs => !jobs.some(isLive))) : grid(paged.rows);
-  return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${view === 'active' ? summary() : '<span>Everything that has been quiet for half an hour</span>'}</p></div>${segmented('dgview', views, view)}</div>`
+  const about = { active: summary, history: () => '<span>Everything that has been quiet for half an hour</span>', chats: () => '<span>Every job of a chat in one conversation</span>' }[view]();
+  return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${about}</p></div>${segmented('dgview', views, view)}</div>`
     + (asking.length ? `<div class="dg-needs"><span class="dg-label">Needs you</span>${asking.map(r => card(r)).join('')}</div>` : '')
-    + (paged.rows.length ? board : emptyState()) + pager('dg', paged);
+    + (view === 'chats' ? chatRows(paged.rows) : paged.rows.length ? board : asking.length ? '' : emptyState()) + pager('dg', paged);
 }
 
 const grid = rows => `<div class="dg-grid">${rows.map(jobCard).join('')}</div>`;
@@ -266,9 +295,10 @@ const LONG_CHARS = 1100;
 const LONG_LINES = 18;
 
 // A chat: the asker (or you, when you answer) on the left, the delegate on the right, each in its account's colour.
-function message(m, r, i) {
+function message(m, r, i, chat = false) {
   const side = SIDE[m.from];
-  if (!side || m.type === 'note') return `<div class="dg-note" id="dg-m-${i}">${esc(m.text)}</div>`;
+  const at = `dg-m-${r.id}-${i}`;
+  if (!side || m.type === 'note') return m.text.includes('\n') ? `<div class="dg-note rich" id="${at}">${markdown(m.text)}</div>` : `<div class="dg-note" id="${at}">${esc(m.text)}</div>`;
   const account = m.from === 'delegate' ? accountFor(r.to) : accountFor(r.from.agent);
   const you = m.from === 'user';
   const face = you ? '<span class="dg-you">You</span>' : `<span class="dg-face">${mascotSVG(account, 28)}</span>`;
@@ -276,9 +306,11 @@ function message(m, r, i) {
   const key = `${r.id}:${i}`;
   const long = m.text.length > LONG_CHARS || m.text.split('\n').length > LONG_LINES;
   const open = expanded.has(key);
-  return `<div class="dg-msg ${side}${you ? ' you' : ''}" id="dg-m-${i}" style="--acc:${colorHex(account.color)}">${face}`
-    + `<div class="dg-bub"><small><b>${esc(you ? 'You' : account.name)}</b><span>${stamp(m.t)}</span>`
-    + `<button class="dg-mcopy" data-msg-copy="${i}" aria-label="Copy message" data-tip="Copy">${ICONS.copy}</button></small>`
+  const peer = accountFor(m.from === 'delegate' ? r.from.agent : r.to);
+  return `<div class="dg-msg ${side}${you ? ' you' : ''}" id="${at}" style="--acc:${colorHex(account.color)}">${face}`
+    + `<div class="dg-bub"><small><b>${esc(you ? 'You' : account.name)}</b>${chat ? `<span class="dg-to">to ${esc(peer.name)}</span>` : ''}<span>${stamp(m.t)}</span>`
+    + `${chat ? `<button class="dg-tag" data-open="${esc(r.id)}" data-tip="Open this job">${esc(kindOf(r))}</button>` : ''}`
+    + `<button class="dg-mcopy" data-msg-copy="${i}" data-job="${esc(r.id)}" aria-label="Copy message" data-tip="Copy">${ICONS.copy}</button></small>`
     + `${html ? `<div class="dg-rich${long ? ' clip' : ''}${open ? ' open' : ''}">${html}</div>` : ''}`
     + `${long ? `<button class="dg-more" data-more="${esc(key)}">${open ? 'Show less' : 'Show more'}</button>` : ''}`
     + `${images.length ? `<div class="dg-gallery${images.length === 1 ? ' one' : ''}">${images.map(picture).join('')}</div>` : ''}</div></div>`;
@@ -287,11 +319,14 @@ function message(m, r, i) {
 const typing = (account, side) => `<div class="dg-msg ${side}" style="--acc:${colorHex(account.color)}"><span class="dg-face">${mascotSVG(account, 28)}</span><div class="dg-bub">${dots}</div></div>`;
 
 // Icons on the back button's row, at the right: pause (or resume) and stop. A job that is asking something can only be stopped.
-const controls = r => {
+const channelKey = r => r.askerSession || r.group || r.id;
+const channelOf = r => records.filter(x => channelKey(x) === channelKey(r));
+const controls = (r, live) => {
   const id = esc(r.id);
   const pause = r.state === 'held' ? iconButton(`data-resume="${id}"`, ICONS.play, 'Resume')
     : r.state === 'queued' || r.state === 'working' ? iconButton(`data-pause="${id}"`, ICONS.pause, 'Pause') : '';
-  return `<div class="dg-ctl">${pause}${iconButton(`data-stop="${id}"`, ICONS.stop, 'Stop')}</div>`;
+  const whole = channelOf(r).length > 1 ? button('Whole conversation', { kind: 'sm', attrs: `data-chat="${esc(channelKey(r))}"` }) : '';
+  return `<div class="dg-ctl">${whole}${live ? `${pause}${iconButton(`data-stop="${id}"`, ICONS.stop, 'Stop')}` : ''}</div>`;
 };
 
 // What a finished job left behind: a branch to merge or discard, or the images it made.
@@ -319,7 +354,7 @@ function reportCard({ report }) {
 
 // Each message is a dot on the job's timeline; a click jumps to it in the conversation. The room between two dots grows
 // with the time between them, and messages sent back to back still keep a gap.
-function rail(r, start, end) {
+function rail(r, start, end, bar) {
   const room = ms => `<i style="flex-grow:${Math.max(0, ms)}"></i>`;
   let last = start;
   const marks = r.thread.map((m, i) => [m, i]).filter(([m]) => SIDE[m.from] && m.type !== 'note').map(([m, i]) => {
@@ -329,7 +364,14 @@ function rail(r, start, end) {
     const label = `${m.from === 'user' ? 'You' : account.name} · ${stamp(m.t)}`;
     return `${before}<button class="dg-dot${m.from === 'user' ? ' you' : ''}" data-jump="${i}" data-job="${esc(r.id)}" style="--c:${colorHex(account.color)}" aria-label="Jump to message: ${esc(label)}" data-tip="${tip(label)}"></button>`;
   });
-  return `<span class="dg-rule">${marks.join('')}${room(end - last)}</span>`;
+  return `<span class="dg-rule">${bar ? runBar(r, start, end) : ''}${marks.join('')}${room(end - last)}</span>`;
+}
+
+// The stretch a job was running, drawn behind its dots on the team's shared clock.
+function runBar(r, start, end) {
+  const from = r.startedAt || r.createdAt;
+  const left = ((from - start) / (end - start)) * 100;
+  return `<span class="dg-run ${toneOf(r)}${r.parallel ? ' parallel' : ''}" style="left:${left}%;width:${((endOf(r) - from) / (end - start)) * 100}%;--c:${colorHex(accountFor(r.to).color)}"></span>`;
 }
 
 const axis = (start, end, live) => `<span class="dg-axis"><span>${stamp(start)}</span><em>Messages, click a dot to jump</em><span>${live ? 'now' : stamp(end)}</span></span>`;
@@ -340,8 +382,11 @@ const timeline = r => `<div class="dg-timeline">${rail(r, r.createdAt, endOf(r))
 function lanes(jobs) {
   const start = Math.min(...jobs.map(r => r.createdAt));
   const end = Math.max(...jobs.map(endOf));
-  const rows = jobs.map(r => `<div class="dg-lane"><button class="dg-lane-who" data-open="${esc(r.id)}">${avatar(r.to)}<span><b>${esc(accountFor(r.to).name)}</b>`
-    + `<small>${KINDS[r.kind]}${earlierOf(r).length ? ` · after the ${earlierOf(r).map(x => KINDS[x.kind].toLowerCase()).join(' and ')}` : ''}</small></span></button>${rail(r, start, end)}</div>`);
+  // One delegate's jobs sit together, its main session first and parallel ones after.
+  const delegates = [...new Set(jobs.map(r => r.to))];
+  const ordered = [...jobs].sort((a, b) => delegates.indexOf(a.to) - delegates.indexOf(b.to) || a.parallel - b.parallel);
+  const rows = ordered.map(r => `<div class="dg-lane"><button class="dg-lane-who" data-open="${esc(r.id)}">${avatar(r.to)}<span><b>${esc(accountFor(r.to).name)}</b>`
+    + `<small>${kindOf(r)}${earlierOf(r).length ? ` · after the ${earlierOf(r).map(x => KINDS[x.kind].toLowerCase()).join(' and ')}` : ''}</small></span></button>${rail(r, start, end, true)}</div>`);
   return `<div class="dg-timeline lanes">${rows.join('')}${axis(start, end, jobs.some(isLive))}</div>`;
 }
 
@@ -358,7 +403,7 @@ function tokensFact(r, from, to) {
 function teamPage(jobs) {
   const r = faceOf(jobs);
   const from = accountFor(r.from.agent);
-  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button></div>`
+  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button>${controls(r, false)}</div>`
     + `<section class="dg-hero ${r.state}" style="${colours(r)}"><div class="dg-hero-main">`
     + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">Team</span></div>`
     + `<h1>${esc(jobs[0].title)}</h1><p class="dg-sub">Started ${stamp(jobs[0].createdAt)}</p></div>`
@@ -381,20 +426,46 @@ function detailPage(r) {
   const team = teamOf(r).length > 1;
   const thinking = busy(r) ? typing(to, 'r')
     : r.state === 'waiting' && r.question?.for === 'delegator' ? typing(from, 'l') : '';
-  return `<div class="dg-bar"><button class="dg-back" data-back="${team ? esc(r.group) : ''}">${ICONS.arrow}${team ? 'Team' : 'Delegation'}</button>${live ? controls(r) : ''}</div>`
+  return `<div class="dg-bar"><button class="dg-back" data-back="${team ? esc(r.group) : ''}">${ICONS.arrow}${team ? 'Team' : 'Delegation'}</button>${controls(r, live)}</div>`
     + `<section class="dg-hero ${r.state}" style="${colours(r)}"><div class="dg-hero-main">`
-    + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">${KINDS[r.kind]}${r.cached ? ' · saved map' : ''}</span></div>`
+    + `<div class="dg-hero-tags">${status(r)}<span class="dg-kind">${kindOf(r)}${r.cached ? ' · saved map' : ''}</span></div>`
     + `<h1>${esc(r.title)}</h1><p class="dg-sub">Started ${stamp(r.createdAt)}${after}${picked}</p>`
     + `</div>`
     + `<div class="dg-relay big ${r.state}">${person(from, 80, { side: 'from', detail: r.askerModel || 'Delegator' })}${track(r)}`
     + `${person(to, 80, { side: 'to', working: r.state === 'working', detail: `${r.model || 'Default model'}${r.effort ? ` · ${r.effort}` : ''}` })}</div>${timeline(r)}</section>`
     + `<div class="dg-facts">${fact('Time', elapsed([r]),`${stamp(r.createdAt)} to ${isLive(r) ? 'now' : stamp(r.endedAt || r.createdAt)}`)}${tokensFact(r, from, to)}`
-    + `${fact('Folder', `<button class="dg-copy" data-folder="${esc(r.folder)}" data-tip="${tip(r.folder)}">${ICONS.folder}${esc(basename(r.folder))}</button>`, esc(r.folder))}${fact('Session', session, `${esc(to.name)}'s session`)}</div>`
+    + `${fact('Folder', `<button class="dg-copy" data-folder="${esc(r.folder)}" data-tip="${tip(r.folder)}">${ICONS.folder}${esc(basename(r.folder))}</button>`, esc(r.folder))}${fact('Session', session, `${esc(to.name)}'s ${r.parallel ? 'parallel ' : ''}session`)}</div>`
     + outcome(r)
     + reportCard(r)
     + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(r.thread.length, 'message')}${allImages(r).length ? ` · ${fmt.count(allImages(r).length, 'image')}` : ''}</span></header>`
     + `<div class="dg-thread">${r.thread.map((m, i) => message(m, r, i)).join('')}${thinking}${failure}${needsUser(r) ? `<div class="dg-reply">${card(r, true)}</div>` : ''}</div>`
     + '</section>';
+}
+
+// Every job of one asking chat as a single conversation: all messages in the order they were sent, a page at a time, the
+// newest page first. Each bubble says who it is to and which job it belongs to.
+function channelPage(jobs) {
+  const entries = jobs.flatMap(r => r.thread.map((m, i) => [m, r, i])).sort((a, b) => a[0].t - b[0].t);
+  const shown = paginate(entries, chatPage ?? Infinity, CHAT_SIZE);
+  chatPages = shown.pages;
+  chatPage = shown.page === shown.pages - 1 ? null : shown.page;
+  const latest = chatPage === null;
+  let day = '';
+  const rows = shown.rows.map(([m, r, i]) => {
+    const today = fmt.dm(m.t);
+    const divider = today === day ? '' : `<div class="dg-day">${fmt.weekday(m.t)} ${today}</div>`;
+    day = today;
+    return divider + message(m, r, i, true);
+  });
+  const typers = jobs.filter(busy).map(r => typing(accountFor(r.to), 'r'));
+  const asks = jobs.filter(needsUser).map(r => `<div class="dg-reply">${card(r, true)}</div>`);
+  return `<div class="dg-bar"><button class="dg-back" data-back>${ICONS.arrow}Delegation</button></div>`
+    + `<section class="dg-hero chat"><div class="dg-hero-main"><div class="dg-hero-tags"><span class="dg-kind">Whole conversation</span></div>`
+    + `<h1>${esc(chatNames(jobs))}</h1>`
+    + `<p class="dg-sub">${fmt.count(jobs.length, 'job')} · ${fmt.count(entries.length, 'message')} · started ${stamp(entries[0][0].t)}</p></div>`
+    + `<div class="dg-chips">${[...jobs].sort((a, b) => a.createdAt - b.createdAt).map(r => `<button class="dg-chip" data-open="${esc(r.id)}"><span class="dg-tone ${toneOf(r)}"><i></i></span>${esc(kindOf(r))}<small>${esc(accountFor(r.to).name)}</small></button>`).join('')}</div></section>`
+    + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(entries.length, 'message')}</span></header>`
+    + `${pager('chat', shown)}<div class="dg-thread">${rows.join('')}${latest ? typers.join('') + asks.join('') : ''}</div>${pager('chat', shown)}</section>`;
 }
 
 function draw() {
@@ -405,8 +476,9 @@ function draw() {
   }
   const open = records.find(r => r.id === openId);
   const member = records.find(r => r.group && r.group === openId);
-  if (!open && !member) openId = null;
-  const html = open ? detailPage(open) : member ? teamPage(teamOf(member)) : listPage();
+  const chat = openId?.startsWith('chat:') ? records.filter(r => channelKey(r) === openId.slice(5)) : [];
+  if (!open && !member && !chat.length) openId = null;
+  const html = chat.length ? channelPage(chat) : open ? detailPage(open) : member ? teamPage(teamOf(member)) : listPage();
   keepTyping(root, () => { root.innerHTML = html; });
   if (zoom && modalOpen()) showZoom();
 }
@@ -425,7 +497,7 @@ function sendReply(askEl, text) {
   if (text.trim()) act('answer', askEl.dataset.ask, text.trim());
 }
 
-const show = id => { openId = id; draw(); $('#scroller').scrollTop = 0; };
+const show = id => { openId = id; chatPage = null; draw(); $('#scroller').scrollTop = openId?.startsWith('chat:') ? 1e9 : 0; };
 const copy = (text, done) => navigator.clipboard.writeText(text).then(() => toast(done));
 
 // A picture of a job at full size, with the others of the job a key away.
@@ -447,9 +519,14 @@ export function mount(el) {
   root = el;
   draw();
   onSegment(root, 'dgview', value => { view = value; page = 0; draw(); });
-  onPage(root, (_name, by) => { page += by; draw(); });
+  onPage(root, (name, by) => {
+    if (name === 'chat') { chatPage = Math.max(0, (chatPage ?? chatPages - 1) + by); draw(); $('#scroller').scrollTop = 0; return; }
+    page += by;
+    draw();
+  });
   on(root, 'click', '[data-help]', showHelp);
   on(root, 'click', '[data-open]', job => show(job.dataset.open));
+  on(root, 'click', '[data-chat]', btn => show(`chat:${btn.dataset.chat}`));
   on(root, 'keydown', '[data-open]', (job, e) => { if (e.key === 'Enter') show(job.dataset.open); });
   on(root, 'click', '[data-back]', btn => show(btn.dataset.back || null));
   on(root, 'click', '[data-reply]', btn => sendReply(btn.closest('[data-ask]'), btn.dataset.reply));
@@ -464,13 +541,13 @@ export function mount(el) {
   });
   for (const name of ['discard', 'stop', 'pause', 'resume']) on(root, 'click', `[data-${name}]`, btn => act(name, btn.dataset[name]));
   on(root, 'click', '[data-copy]', btn => copy(btn.dataset.copy, 'Session id copied'));
-  on(root, 'click', '[data-msg-copy]', btn => copy(records.find(r => r.id === openId).thread[btn.dataset.msgCopy].text, 'Message copied'));
+  on(root, 'click', '[data-msg-copy]', btn => copy(records.find(r => r.id === btn.dataset.job).thread[btn.dataset.msgCopy].text, 'Message copied'));
   on(root, 'click', '[data-copy-code]', btn => copy(btn.closest('.md-code').querySelector('code').textContent, 'Code copied'));
   on(root, 'click', '[data-more]', btn => { const key = btn.dataset.more; if (!expanded.delete(key)) expanded.add(key); draw(); });
   on(root, 'click', '[data-jump]', btn => {
     // A dot on a team's timeline opens its job first.
     if (btn.dataset.job !== openId) show(btn.dataset.job);
-    const target = $(`#dg-m-${btn.dataset.jump}`, root);
+    const target = $(`#dg-m-${btn.dataset.job}-${btn.dataset.jump}`, root);
     target.scrollIntoView({ block: 'center', behavior: 'smooth' });
     target.classList.add('flash');
     setTimeout(() => target.classList.remove('flash'), 1400);

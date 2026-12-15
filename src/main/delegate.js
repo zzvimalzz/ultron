@@ -16,7 +16,7 @@ const worktree = require('./worktree');
 const gate = require('./gate');
 
 const TICK_MS = 1500;
-// Enough for a whole team to run at once.
+// Enough for a whole team to run at once, as long as its jobs are in different sessions.
 const MAX_RUNNING = store.MAX_JOBS;
 const RUN_TIMEOUT_MS = 40 * 60 * 1000;
 // How many times failing tests go back to the delegate before the job is called done with them failing.
@@ -123,7 +123,21 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     });
   }
 
-  function launch(record) {
+  // The chat that asked is found as soon as a job is seen, not when it starts: that may be much later (approval, a deferral, a busy
+  // session), when the chat is idle and no longer among the sessions Ultron lists.
+  function bindAskers(records) {
+    const unbound = records.filter(r => r.state === 'queued' && !r.askerSession);
+    const sessions = unbound.length ? sessionsOf() : [];
+    for (const r of unbound) {
+      const asker = store.callerOf(sessions, r);
+      if (asker) { store.update(r.id, () => ({ askerSession: asker.id })); r.askerSession = asker.id; }
+    }
+  }
+
+  const sessionTotal = id => (id ? tokensOf([id])[id] || 0 : 0);
+
+  // `carried` is the session this account already has for the asker, if any.
+  function launch(record, carried) {
     const account = accountOf(record.to);
     const cli = account && CLIS[account.provider];
     const fail = error => finish(record.id, () => ({ state: 'failed', error, endedAt: Date.now() }));
@@ -138,28 +152,36 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     }
     const cwd = workspace.workdir || record.workdir || record.folder;
 
-    const resume = record.thread[record.thread.length - 1].type === 'reply';
+    const followUp = record.thread[record.thread.length - 1].type === 'reply';
     // A job that comes after others is told what they answered, each time its brief is sent; a team's jobs also know of each other.
     const named = job => ({ name: nameOf(job.to), record: job });
-    const earlier = resume ? [] : record.after.map(id => named(store.get(id)));
-    const mates = resume || !record.group ? [] : store.team(record.group).filter(x => x.id !== record.id && !record.after.includes(x.id)).map(named);
+    const earlier = followUp ? [] : record.after.map(id => named(store.get(id)));
+    const mates = followUp || !record.group ? [] : store.team(record.group).filter(x => x.id !== record.id && !record.after.includes(x.id)).map(named);
     const caller = accountOf(record.from.agent)?.name || 'Another account';
+    const parallelDone = store.parallelToTell(store.list(), record);
     const spec = HEADLESS[account.provider];
     const out = path.join(os.tmpdir(), `ultron-delegation-${record.id}.txt`);
     const mcpFile = path.join(os.tmpdir(), `ultron-delegation-${record.id}.mcp.json`);
     if (spec.mcpConfig) fs.writeFileSync(mcpFile, JSON.stringify(spec.mcpConfig(record.id)));
-    let sessionId = record.sessionId || (account.provider === 'claude' ? crypto.randomUUID() : null);
+    // A first start carries on in the session this account already has for the asker, with a full brief; a follow-up sends only the new message.
+    const inherited = !record.sessionId && carried;
+    const resume = followUp || Boolean(inherited);
+    let sessionId = record.sessionId || inherited || (account.provider === 'claude' ? crypto.randomUUID() : null);
     const args = [...spec.args({ id: record.id, sessionId, resume, out, mcpFile, write: store.KINDS[record.kind].write }),
       ...(record.model ? cli.modelArgs(record.model) : []), ...(record.effort ? cli.effortArgs(record.effort) : [])];
     if (account.provider === 'chatgpt') args.push('-');
     const child = spawnCli(exe, args, { env: { ...cliEnv(account), ...spec.env }, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     running.set(record.id, child.pid);
-    // The session that asked is noted once, so its tokens can be counted from here to the end.
-    const asker = record.askerSession ? null : store.callerOf(sessionsOf(), record);
+    const { askerSession } = record;
+    const notes = record.startedAt ? [] : [
+      earlier.length && `Given ${earlier.map(e => `${e.name}'s ${store.KINDS[e.record.kind].label.toLowerCase()} answer`).join(' and ')}`,
+      !askerSession && !record.fresh && !record.parallel && 'Ultron could not tell which chat asked, so this job has a session of its own',
+    ].filter(Boolean);
+    // The asking chat's tokens are counted from the job's first start to its end.
     finish(record.id, () => ({
-      ...workspace, state: 'working', startedAt: record.startedAt || Date.now(), sessionId, hold: false, askerEnd: undefined,
-      ...(earlier.length && !record.startedAt ? store.post(record, 'ultron', 'note', `Given ${earlier.map(e => `${e.name}'s ${store.KINDS[e.record.kind].label.toLowerCase()} answer`).join(' and ')}`) : {}),
-      ...(asker ? { askerSession: asker.id, askerBase: tokensOf([asker.id])[asker.id] || 0 } : {}),
+      ...workspace, state: 'working', startedAt: record.startedAt || Date.now(), sessionId, hold: false, askerEnd: undefined, waitNoted: false, runBase: sessionTotal(sessionId),
+      ...(notes.length ? notes.reduce((r, text) => store.post(r, 'ultron', 'note', text), record) : {}),
+      ...(askerSession && !record.startedAt ? { askerBase: tokensOf([askerSession])[askerSession] || 0 } : {}),
     }));
 
     const started = Date.now();
@@ -169,6 +191,8 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     const settle = err => {
       clearTimeout(timer);
       running.delete(record.id);
+      // What this run added to the session, kept before anything else can start in it (`error` and `exit` can both come).
+      store.update(record.id, r => (r.runBase == null ? {} : { ownTokens: (r.ownTokens || 0) + Math.max(0, sessionTotal(r.sessionId) - r.runBase), runBase: null }));
       const { stop: stopped, hold: held } = store.get(record.id) || {};
       const interrupted = stopped || held;
       let text = '';
@@ -205,7 +229,8 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     });
     child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-500); });
     child.stdin.on('error', () => {});
-    child.stdin.end((resume ? store.followUpOf : store.briefOf)({ ...record, ...workspace }, caller, earlier, mates));
+    child.stdin.end(followUp ? store.followUpOf(record, caller, parallelDone) : store.briefOf({ ...record, ...workspace }, caller, earlier, mates, parallelDone));
+    for (const job of parallelDone) store.update(job.id, () => ({ passedOn: true }));
     child.once('error', settle);
     child.once('exit', () => settle());
   }
@@ -215,7 +240,7 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
     for (const r of records.filter(x => x.budget && store.ACTIVE.includes(x.state) && !x.stop)) {
       const team = teamOf(r, records);
       const used = tokensOf(team.map(x => x.sessionId).filter(Boolean));
-      const total = Object.values(used).reduce((sum, n) => sum + n, 0);
+      const total = team.reduce((sum, x) => sum + store.tokensUsed(x, used), 0);
       if (total <= r.budget) continue;
       const reason = `Stopped: the jobs of this request used ${Math.round(total / 1000)}k tokens, over the ${Math.round(r.budget / 1000)}k set for them.`;
       for (const x of team.filter(job => store.ACTIVE.includes(job.state))) store.update(x.id, job => ({ ...store.post(job, 'ultron', 'note', reason), stop: true, stopReason: reason }));
@@ -226,6 +251,7 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
   function tick() {
     const records = store.list();
     enforceBudgets(records);
+    bindAskers(records);
     for (const r of records) {
       const live = running.has(r.id);
       const asked = r.state === 'waiting' && r.question;
@@ -270,7 +296,11 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
         if (earlier.some(job => !job || ['failed', 'stopped'].includes(job.state))) finish(r.id, () => ({ state: 'failed', error: 'A job it waited for did not finish', endedAt: Date.now() }));
         if (earlier.some(job => job?.state !== 'done')) continue;
       }
-      if (running.size < MAX_RUNNING) launch(r);
+      if (running.size >= MAX_RUNNING) continue;
+      const all = store.list();
+      const previous = r.sessionId ? null : store.previousSession(all, r, r.askerSession);
+      if (!store.sessionBusy(all, r.sessionId || previous, r.id)) launch(r, previous);
+      else if (!r.waitNoted) finish(r.id, x => ({ ...store.post(x, 'ultron', 'note', `Waits for ${nameOf(r.to)}'s session to be free`), waitNoted: true }));
     }
   }
 
@@ -311,11 +341,11 @@ function createDelegate({ accounts, sessionsOf, tokensOf, ranWith = () => ({}), 
       const tokens = tokensOf(ids);
       const ran = ranWith(ids);
       return records.map(r => ({
-        ...r, tokens: tokens[r.sessionId] || 0,
+        ...r, tokens: store.tokensUsed(r, tokens),
         model: ran[r.sessionId]?.model || r.model || accountOf(r.to)?.model || '',
         effort: ran[r.sessionId]?.effort || r.effort || accountOf(r.to)?.effort || '',
         askerModel: ran[r.askerSession]?.model || '',
-        askerTokens: r.askerSession ? Math.max(0, (r.askerEnd ?? tokens[r.askerSession] ?? 0) - r.askerBase) : 0,
+        askerTokens: r.askerSession && r.startedAt ? Math.max(0, (r.askerEnd ?? tokens[r.askerSession] ?? 0) - r.askerBase) : 0,
       }));
     },
   };

@@ -93,7 +93,8 @@ function createUsage(cacheFile) {
   function sessions(accounts, within = ACTIVE_MS) {
     if (!ctx) return [];
     const now = Date.now();
-    const jobs = new Map(delegations.list().filter(d => d.sessionId).map(d => [d.sessionId, d.id]));
+    // Several jobs can share a session; the newest names it.
+    const jobs = new Map(delegations.list().filter(d => d.sessionId).sort((a, b) => a.createdAt - b.createdAt).map(d => [d.sessionId, d.id]));
     return linkSpawned(linkCallers(Object.entries(scanner.records()).flatMap(([file, rec]) => {
       const last = rec.blocks[rec.blocks.length - 1];
       const lastActivity = last ? last[0] + last[1] : 0;

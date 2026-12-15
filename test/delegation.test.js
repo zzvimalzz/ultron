@@ -216,13 +216,15 @@ async function until(check, ms = 15000) {
 const runnable = process.platform === 'win32' ? test : test.skip;
 
 runnable('the runner starts the account\'s own CLI read-only, keeps its session and resumes it for a follow-up', async () => {
+  // Jobs left by earlier tests would be started by the runner too.
+  fs.rmSync(path.join(home, '.ultron', 'delegations'), { recursive: true, force: true });
   const bin = path.join(home, 'bin');
   const claudeHome = path.join(home, 'claude-home');
   const codexHome = path.join(home, 'codex-home');
   for (const dir of [bin, claudeHome, codexHome]) fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
   fs.writeFileSync(path.join(codexHome, 'auth.json'), '{}');
-  fakeCli(bin, 'claude', 'echo %* > "%~dp0claude-args.txt"\r\nmore > nul\r\nif exist "%~dp0slow" ping -n 30 127.0.0.1 > nul\r\necho {"result":"Mapped it.","is_error":false}\r\n');
+  fakeCli(bin, 'claude', 'echo %* > "%~dp0claude-args.txt"\r\nmore > nul\r\nif exist "%~dp0slow" (echo x> "%~dp0pinging" & ping -n 30 127.0.0.1 > nul)\r\necho {"result":"Mapped it.","is_error":false}\r\n');
   // Codex's arguments carry quotes a batch file can't take apart, so its stand-in is a Node script.
   fs.writeFileSync(path.join(bin, 'codex.js'), `const fs = require('fs'), path = require('path');
 const args = process.argv.slice(2);
@@ -240,11 +242,14 @@ process.stdin.on('end', () => {
     { id: 'g1', name: 'ChatGPT', provider: 'chatgpt', cliHome: codexHome },
   ];
   const used = { asker: 100 };
+  const asking = [{ id: 'asker', account: 'c1', cwd: project, started: 0, lastActivity: Date.now() }];
+  let chats = asking;
   const questions = [];
   const runner = createDelegate({
     accounts: () => accounts, onChange: () => {}, notify: (title) => questions.push(title),
-    sessionsOf: () => [{ id: 'asker', account: 'c1', cwd: project, started: 0, lastActivity: Date.now() }],
-    tokensOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? 1234])),
+    sessionsOf: () => chats,
+    // A session has used nothing until a job has it, then 1234.
+    tokensOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? (store.list().some(r => r.sessionId === id) ? 1234 : 0)])),
     ranWith: ids => Object.fromEntries(ids.filter(id => id !== 'asker').map(id => [id, { model: 'Opus 9', effort: 'xhigh' }])),
   });
   const ask = (to, kind, extra = {}) => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to, kind, task: 'Look at the parser', folder: project, model: '', effort: '', ...extra });
@@ -271,12 +276,47 @@ process.stdin.on('end', () => {
   await finished(first.id);
   assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${done.sessionId} `));
 
+  // A new job to the same account carries on in that session, and only asking for a new one starts another.
+  used[done.sessionId] = 5000;
+  const again = ask('c1', 'plan');
+  runner.tick();
+  const carried = await finished(again.id);
+  assert.deepStrictEqual([carried.sessionId, carried.runBase], [done.sessionId, null], 'it carries on in the same session and has counted its run');
+  assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${done.sessionId} `));
+  assert.strictEqual(runner.view().find(r => r.id === first.id).tokens, 1234, 'a later job in the session does not add to an earlier job');
+  const fresh = ask('c1', 'plan', { fresh: true });
+  runner.tick();
+  const separate = await finished(fresh.id);
+  assert.notStrictEqual(separate.sessionId, done.sessionId);
+  assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--session-id ${separate.sessionId} `));
+
+  // The asking chat is found when the job is first seen, so a job that starts much later still carries on in its session.
+  const later = ask('c1', 'review', { notBefore: Date.now() + 3600000 });
+  runner.tick();
+  assert.strictEqual(store.get(later.id).askerSession, 'asker');
+  chats = [];
+  store.update(later.id, () => ({ notBefore: 0 }));
+  runner.tick();
+  assert.strictEqual((await finished(later.id)).sessionId, separate.sessionId, 'the chat has gone idle, and it is the same session');
+  const unknown = ask('c1', 'review');
+  runner.tick();
+  const alone = await finished(unknown.id);
+  assert.notStrictEqual(alone.sessionId, separate.sessionId);
+  assert.match(alone.thread.find(m => m.type === 'note').text, /could not tell which chat asked/);
+  chats = asking;
+
   const second = ask('g1', 'plan', { model: 'gpt-x', effort: 'low' });
   runner.tick();
   const codex = await finished(second.id);
   assert.deepStrictEqual([codex.state, codex.result.trim(), codex.sessionId], ['done', 'Reviewed it.', THREAD]);
   const codexArgs = fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8');
   assert.match(codexArgs, new RegExp(`^exec --json -o .* -c sandbox_mode=read-only -c mcp_servers\\.ultron-hub\\.command=.* -c mcp_servers\\.ultron-hub\\.env\\.ULTRON_DELEGATION="${second.id}" -c mcp_servers\\.ultron-hub\\.tool_timeout_sec=\\d+ -c mcp_servers\\.ultron-hub\\.tools\\.ask\\.approval_mode="approve" -m gpt-x -c model_reasoning_effort=low -`));
+
+  const third = ask('g1', 'review');
+  runner.tick();
+  const again2 = await finished(third.id);
+  assert.strictEqual(again2.sessionId, THREAD, 'ChatGPT carries on in its one session too');
+  assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), new RegExp(`^exec resume --json -o .* ${THREAD} -$`));
 
   const loggedOut = ask('c1', 'review');
   fs.rmSync(path.join(claudeHome, '.credentials.json'));
@@ -288,8 +328,38 @@ process.stdin.on('end', () => {
   const slow = ask('c1', 'review');
   runner.tick();
   await until(() => store.get(slow.id).state === 'working');
+  // A job for the same account waits its turn instead of opening a second session, and goes on in the same one.
+  const behind = ask('c1', 'plan');
+  runner.tick();
+  assert.deepStrictEqual([store.get(behind.id).state, store.get(behind.id).sessionId, store.get(behind.id).thread.at(-1).text], ['queued', null, "Waits for Claude 1's session to be free"]);
+  runner.tick();
+  assert.strictEqual(store.get(behind.id).thread.filter(m => m.type === 'note').length, 1, 'it says so once');
   runner.stop(slow.id);
   assert.strictEqual((await finished(slow.id)).state, 'stopped');
+  fs.rmSync(path.join(bin, 'slow'));
+  runner.tick();
+  assert.strictEqual((await finished(behind.id)).sessionId, store.get(slow.id).sessionId);
+  fs.writeFileSync(path.join(bin, 'slow'), '');
+
+  // A parallel job starts at once in a session of its own while the main session is busy; the main session hears of it later.
+  const pinging = path.join(bin, 'pinging');
+  fs.rmSync(pinging, { force: true });
+  const main = ask('c1', 'plan');
+  runner.tick();
+  await until(() => fs.existsSync(pinging));
+  fs.rmSync(path.join(bin, 'slow'));
+  const side = ask('c1', 'review', { parallel: true });
+  runner.tick();
+  const sideDone = await finished(side.id);
+  assert.deepStrictEqual([sideDone.state, store.get(main.id).state], ['done', 'working'], 'it does not wait for the main session');
+  assert.notStrictEqual(sideDone.sessionId, store.get(main.id).sessionId);
+  runner.stop(main.id);
+  await finished(main.id);
+  const after = ask('c1', 'plan');
+  runner.tick();
+  assert.strictEqual((await finished(after.id)).sessionId, store.get(main.id).sessionId, 'the main session carries on, not the parallel one');
+  assert.strictEqual(store.get(side.id).passedOn, true, 'and it was told what the parallel job found');
+  fs.writeFileSync(path.join(bin, 'slow'), '');
 
   // Pausing ends the process and keeps the session; resuming picks it up again, and the asker's tokens count from the start.
   const paused = ask('c1', 'plan');
@@ -308,6 +378,7 @@ process.stdin.on('end', () => {
 
   // A finished job nobody collected is told to the user once, after the caller has had a moment to pick it up.
   const waited = questions.length;
+  for (const r of store.list()) if (r.id !== first.id) store.update(r.id, () => ({ finishNotified: true }));
   store.update(first.id, () => ({ told: false, endedAt: Date.now() - 20000, finishNotified: false }));
   runner.tick();
   runner.tick();
@@ -808,5 +879,91 @@ test('a job that finds no account with room waits for the one that is back soone
     store.update(job.id, () => ({ notBefore: Date.now() - 1000 }));
     runner.tick();
     assert.strictEqual(store.get(job.id).error, 'Not signed in', 'at its time it is started like any other');
+  } finally { caller.stop(); }
+});
+
+test('a delegate account keeps one session per asking session, whatever the kind of job', () => {
+  const past = (extra = {}) => ({ id: 'p', askerSession: 'a1', to: 'c2', kind: 'review', sessionId: 's1', state: 'done', startedAt: 5, ...extra });
+  const next = (extra = {}) => ({ id: 'n', to: 'c2', kind: 'plan', ...extra });
+  const previous = (records, record, asker = 'a1') => store.previousSession(records, record, asker);
+  assert.strictEqual(previous([past()], next()), 's1');
+  assert.strictEqual(previous([past(), past({ id: 'q', sessionId: 's2', startedAt: 9 })], next()), 's2', 'the newest job decides');
+  for (const kind of ['implement', 'generate']) assert.strictEqual(previous([past()], next({ kind })), 's1', `${kind} carries on too`);
+  assert.strictEqual(previous([past({ kind: 'implement' })], next()), 's1', 'and so does what comes after it');
+  assert.strictEqual(previous([past()], next({ fresh: true })), null, 'a new session is only on request');
+  assert.strictEqual(previous([past()], next(), 'a2'), null, 'another asking session gets its own');
+  assert.strictEqual(previous([past()], next(), null), null, 'an asker that is not known gets its own');
+  assert.strictEqual(previous([past()], next({ to: 'c3' })), null, 'another account has its own');
+  assert.strictEqual(previous([past({ state: 'failed' })], next()), null, 'a failed job may never have started its session');
+});
+
+test('a job waits its turn while another is in its session', () => {
+  const job = (id, state, sessionId = 's1') => ({ id, state, sessionId });
+  assert.strictEqual(store.sessionBusy([job('a', 'working')], 's1', 'n'), true);
+  assert.strictEqual(store.sessionBusy([job('a', 'waiting')], 's1', 'n'), true, 'a delegate that asked a question is still in it');
+  assert.strictEqual(store.sessionBusy([job('a', 'queued')], 's1', 'n'), false, 'a job still in line does not hold it');
+  assert.strictEqual(store.sessionBusy([job('a', 'working', 's2')], 's1', 'n'), false, 'another session is free');
+  assert.strictEqual(store.sessionBusy([job('n', 'working')], 's1', 'n'), false, 'a job is not in its own way');
+  assert.strictEqual(store.sessionBusy([job('a', 'working', null)], null, 'n'), false, 'a first start has no session to wait for');
+});
+
+test('each job counts only what the session grew by while its own runs went on', () => {
+  const used = { s1: 1500 };
+  assert.strictEqual(store.tokensUsed({ sessionId: 's1' }, used), 1500, 'a record from before counts the whole session');
+  assert.strictEqual(store.tokensUsed({ sessionId: null }, used), 0, 'a job not started yet has none');
+  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 300, runBase: null }, used), 300, 'between runs the session growing is another job\'s');
+  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 300, runBase: 1000 }, used), 800, 'a run in progress adds its growth so far');
+  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 0, runBase: 2000 }, used), 0);
+});
+
+test('a caller waiting on a job that waits its turn is told when the job in front of it asks something', async () => {
+  const agent = id => ({ id, name: id.toUpperCase(), provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1'), agent('c2')] }));
+  const make = () => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Look', folder: project });
+  const front = make();
+  store.update(front.id, () => ({ state: 'working', sessionId: 's-front' }));
+  store.ask(front.id, { text: 'Which branch?', audience: 'delegator' });
+  const behind = make();
+  store.update(behind.id, () => ({ waitNoted: true }));
+  const caller = hub('c1');
+  try {
+    const started = Date.now();
+    const reply = text(await caller.tool('delegation', { id: behind.id, wait: true }));
+    assert.ok(Date.now() - started < 5000, 'it does not wait out the whole time');
+    assert.match(reply, /Waits its turn: C2 is busy with another job in the session it keeps for you/);
+    assert.match(reply, new RegExp(`${front.id} .*\\n\\nC2 asks: "Which branch\\?"`));
+  } finally { caller.stop(); }
+});
+
+test('parallel jobs run in sessions of their own, and the main session is told of them once they finish', () => {
+  const side = (extra = {}) => ({ id: 'l', parallel: true, askerSession: 'a1', to: 'c2', kind: 'generate', title: 'Hero image', result: 'Saved hero.png', state: 'done', sessionId: 'sl', startedAt: 9, ...extra });
+  const main = { id: 'm', askerSession: 'a1', to: 'c2', kind: 'plan', sessionId: 'sm', state: 'done', startedAt: 5 };
+  const next = { id: 'n', askerSession: 'a1', to: 'c2', kind: 'review' };
+  assert.strictEqual(store.previousSession([main, side()], next, 'a1'), 'sm', 'a newer parallel job is not the session to continue');
+  assert.strictEqual(store.previousSession([main], { ...next, parallel: true }, 'a1'), null, 'a parallel job has a session of its own');
+  const told = (records, record = next) => store.parallelToTell(records, record).map(r => r.id);
+  assert.deepStrictEqual(told([main, side()]), ['l']);
+  assert.deepStrictEqual(told([side({ passedOn: true })]), [], 'once');
+  assert.deepStrictEqual(told([side({ state: 'working' })]), [], 'only when it has finished');
+  assert.deepStrictEqual(told([side({ to: 'c3' })]), [], 'only its own account');
+  assert.deepStrictEqual(told([side()], { ...next, parallel: true }), [], 'not another parallel job');
+  const asked = { ...next, folder: project, thread: [{ type: 'brief', text: 'Check it' }] };
+  assert.match(store.briefOf(asked, 'Claude 1', [], [], [side()]), /your parallel jobs finished in sessions of their own[\s\S]*generate "Hero image": Saved hero\.png/);
+  assert.doesNotMatch(store.briefOf(asked, 'Claude 1'), /parallel/);
+  assert.match(store.followUpOf({ kind: 'review', thread: [{ type: 'reply', from: 'caller', text: 'And now?' }] }, 'Claude 1', [side()]), /followed up:\n\nAnd now\?\n\nWhile you worked[\s\S]*Hero image/);
+});
+
+test('jobs to one account in a request say they take turns, unless one is parallel', async () => {
+  const agent = id => ({ id, name: id.toUpperCase(), provider: 'claude', tier: 'paid', model: '', effort: '', status: 'idle', models });
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1'), agent('c2')] }));
+  const caller = hub('c1');
+  try {
+    const turns = text(await caller.tool('delegate', { jobs: [{ kind: 'review', task: 'Check A', to: 'c2' }, { kind: 'review', task: 'Check B', to: 'c2' }] }));
+    assert.strictEqual((turns.match(/takes its turn after your earlier job to C2/g) || []).length, 1, 'only the second one waits');
+    const side = text(await caller.tool('delegate', { jobs: [{ kind: 'review', task: 'Check C', to: 'c2' }, { kind: 'review', task: 'Check D', to: 'c2', parallel: true }] }));
+    assert.doesNotMatch(side, /takes its turn/);
+    assert.match(side, /runs at the same time as other jobs to C2, in a session of its own/);
+    assert.strictEqual(store.list().find(r => r.title === 'Check D').parallel, true);
+    assert.strictEqual(store.list().find(r => r.title === 'Check C').parallel, false);
   } finally { caller.stop(); }
 });
