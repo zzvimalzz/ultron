@@ -133,7 +133,7 @@ function jobsBefore(after, seat) {
 }
 
 // Checks one job and settles who does it and with what, without creating anything. `planned` is the jobs checked before it.
-function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer, apart }, taken, planned) {
+function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer, apart, fresh, parallel }, taken, planned) {
   const spec = delegations.KINDS[kind];
   if (!spec) throw new Error(`${kind ? `Unknown kind "${kind}"` : 'Each job needs a kind'}. Kinds: ${Object.keys(delegations.KINDS).join(', ')}.`);
   if (!task?.trim()) throw new Error('Each job needs a task.');
@@ -153,8 +153,8 @@ function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer
   // An explorer's map is reused for the same question about the same commit of a clean checkout.
   const cacheKey = kind === 'explorer' && !before.length && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
   const strain = named && ['wait', 'paused'].includes(availabilityOf(named)?.verdicts?.[spec.hours]) && `${named.name} is short of room for it: ${availabilityOf(named).head}`;
-  const notes = [why && `Picked ${agent.name}: ${why}.`, notBefore && `It is queued and starts ${at(notBefore)}, when that limit resets.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
-  return { agent, spec, notes, before, fields: { to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, notBefore: notBefore || 0, ...settings } };
+  const notes = [why && `Picked ${agent.name}: ${why}.`, notBefore && `It is queued and starts ${at(notBefore)}, when that limit resets.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', parallel && `It runs at the same time as other jobs to ${agent.name}, in a session of its own.`, kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
+  return { agent, spec, notes, before, fields: { to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, notBefore: notBefore || 0, fresh, parallel, ...settings } };
 }
 
 const VERIFY_TASK = 'Review the changes the job before yours made, using the git diff you are given. Start your answer with "Verdict: OK" or "Verdict: Problems", then the reasons, with files and lines.';
@@ -185,6 +185,12 @@ function delegateTool(args) {
   // Every job is checked before any is created, so one bad job starts none.
   const jobs = [];
   for (const job of wanted) jobs.push(planJob(crew, me, job, taken, jobs));
+  // An account has one session, so its jobs take turns unless one is parallel, new, or waits for another anyway.
+  const turns = {};
+  for (const job of jobs.filter(j => !j.fields.parallel && !j.fields.fresh && !j.before.length)) {
+    turns[job.agent.id] = (turns[job.agent.id] || 0) + 1;
+    if (turns[job.agent.id] > 1) job.notes.push(`It takes its turn after your earlier job to ${job.agent.name}, which has one session. Pass parallel: true to run it at the same time.`);
+  }
   const group = jobs.length > 1 ? delegations.newTeam() : '';
   const records = [];
   for (const [seat, job] of jobs.entries()) {
@@ -226,6 +232,7 @@ function describeJob(record, crew) {
   if (record.approval === 'pending') return `${head}\n\nWaiting for the user to approve it in Ultron.`;
   if (record.state === 'queued' && record.notBefore > Date.now()) return `${head}\n\nWaits for its limit to reset: it starts ${at(record.notBefore)}.`;
   if (record.state === 'queued' && record.after.length && !record.startedAt) return `${head}\n\nStarts once ${record.after.join(' and ')} ${record.after.length > 1 ? 'are' : 'is'} done.`;
+  if (record.state === 'queued' && record.waitNoted) return `${head}\n\nWaits its turn: ${name} is busy with another job in the session it keeps for you. It starts when that one ends.`;
   if (record.state === 'held') return `${head}\n\nPaused. Call delegation_control with action resume to carry on.`;
   if (asksCaller(record)) return `${head}\n\n${name} ${questionOf(record)}\nAnswer it with delegation_answer, or pass it to the user with ask_user.`;
   if (record.state === 'waiting') return `${head}\n\n${name} ${questionOf(record)}\nWaiting for the user to answer.`;
@@ -244,13 +251,15 @@ async function delegationTool({ id, wait }) {
   let jobs = read();
   if (!jobs.length) throw new Error(`No delegation ${id}.`);
   const moving = r => delegations.ACTIVE.includes(r.state) && r.state !== 'held';
+  // A job waiting its turn in a delegate's session is stuck while another job of that account asks the caller something.
+  const blockers = () => delegations.list().filter(r => asksCaller(r) && r.from.agent === jobs[0].from.agent && jobs.some(j => j.state === 'queued' && j.to === r.to && j.id !== r.id));
   const deadline = Date.now() + WAIT_MS;
-  while (wait && jobs.some(moving) && !jobs.some(asksCaller) && Date.now() < deadline) {
+  while (wait && jobs.some(moving) && !jobs.some(asksCaller) && !blockers().length && Date.now() < deadline) {
     await sleep(1000);
     jobs = read();
   }
   for (const r of jobs.filter(r => delegations.FINISHED.includes(r.state))) delegations.update(r.id, () => ({ told: true }));
-  return jobs.map(r => describeJob(r, crew)).join('\n\n---\n\n');
+  return [...jobs, ...blockers().filter(b => !jobs.some(j => j.id === b.id))].map(r => describeJob(r, crew)).join('\n\n---\n\n');
 }
 
 function delegationReply({ id, text }) {
@@ -403,6 +412,8 @@ const JOB_FIELDS = {
   after: { type: 'array', items: { type: 'string' }, description: 'Start only once all of these jobs are done, and be given their answers, and how to read any changes they have not merged: delegation ids, or in jobs the numbers (1, 2, 3) of ones listed earlier. A last job after several others combines their answers.' },
   defer: { type: 'boolean', description: 'If no account has room now, hold the job until the one that is back soonest has room, instead of refusing it. The job then starts by itself, so do not wait for it: tell the user when it will start.' },
   second_opinion: { type: 'boolean', description: 'Only for review: also give the same review to an account on another provider, then a last job combines the two, keeping what it can confirm. Counts as three jobs.' },
+  parallel: { type: 'boolean', description: "Only when the user wants jobs to the same account to run at the same time: this one runs at once in a session of its own, still part of the same chat, instead of waiting its turn in the account's one session. Its answer is passed to that session when it carries on." },
+  fresh: { type: 'boolean', description: "Only when the user asks for a new session: start the other account in a new session instead of the one it already has for you. By default every job to the same account, of any kind, carries on in that one session, so it remembers the earlier jobs." },
   verify: { type: 'boolean', description: 'Only for implement: also start a read-only review of its changes, on another provider when one has room. It starts when the implement job is done and counts as one of the jobs.' },
 };
 
@@ -416,7 +427,7 @@ const TOOLS = [
     jobs: { type: 'array', maxItems: delegations.MAX_JOBS, items: object(JOB_FIELDS, ['kind', 'task']), description: 'Several jobs to start as one team, instead of the fields above; each has its own.' },
     budget: { type: 'number', description: 'The most tokens all the jobs of this request may use together; Ultron stops them when they pass it. Counts every token the delegates use, cache reads included, so give a generous number. Leave empty for no limit.' },
   }),
-    description: "Give a job, or up to four at once, to other accounts' agents, which run on their own plans. One job is enough for most things; use several (jobs) only for parts that are independent, each with its own scope, or to chain them with after. Returns an id at once (a team id for several). Nothing reports back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
+    description: "Give a job, or up to four at once, to other accounts' agents, which run on their own plans. One job is enough for most things; use several (jobs) only for parts that are independent, each with its own scope, or to chain them with after. An account you delegate to keeps one session with you for all your jobs to it, whatever the kind: later jobs carry on there, one at a time, and only fresh: true or parallel: true, when the user asks for it, start another. Returns an id at once (a team id for several). Nothing reports back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
   { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate (a job or a team); leave empty to list yours'), wait: { type: 'boolean', description: `Wait up to ${WAIT_MS / 1000} seconds for it to finish` } }),
     description: 'Check a delegated job, or read its answer once done.' },
   { name: 'delegation_reply', run: delegationReply, inputSchema: object({ id: text('A finished delegation'), text: text('The follow-up; only this is sent, the agent remembers the rest') }, ['id', 'text']),
