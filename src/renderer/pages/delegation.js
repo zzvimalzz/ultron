@@ -197,7 +197,7 @@ function approvalCard(r, answerOnly) {
   const asker = esc(accountFor(r.from.agent).name);
   const delegates = unique(writers.map(x => esc(accountFor(x.to).name))).join(' and ');
   const folders = unique(writers.map(x => x.folder)).map(folder => `<code title="${esc(folder)}">${esc(basename(folder))}</code>`).join(' and ');
-  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
+  return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head" data-open="${esc(r.id)}" role="link" tabindex="0">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
     + `<p>${asker} wants ${delegates} to change files in ${folders}. ${writers.length > 1 ? 'Each job' : 'It'} works in a separate copy on its own branch, Ultron runs the project's tests there, and nothing in your files changes until you merge it.</p>`
     + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
 }
@@ -205,7 +205,7 @@ function approvalCard(r, answerOnly) {
 function askCard(r, answerOnly = false) {
   const choices = r.question.options.map(o => button(o, { kind: 'sm', attrs: `data-reply="${esc(o)}"` })).join('');
   return `<div class="dg-ask" data-ask="${esc(r.id)}">`
-    + `${answerOnly ? `<small class="dg-reply-label">Reply to ${esc(accountFor(r.to).name)}</small>` : `<div class="dg-ask-head">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.to).name)} asks</small></span></div><p class="dg-quote">${esc(r.question.text)}</p>`}`
+    + `${answerOnly ? `<small class="dg-reply-label">Reply to ${esc(accountFor(r.to).name)}</small>` : `<div class="dg-ask-head" data-open="${esc(r.id)}" role="link" tabindex="0">${pair(r)}<span><b>${esc(r.title)}</b><small>${esc(accountFor(r.to).name)} asks</small></span></div><p class="dg-quote">${esc(r.question.text)}</p>`}`
     + `${choices ? `<div class="dg-choices">${choices}</div>` : ''}`
     + `<div class="input-row"><input class="input" data-reply-text placeholder="Or type your own answer" aria-label="Your answer">${button('Send', { kind: 'primary', attrs: 'data-reply-send' })}</div></div>`;
 }
@@ -274,7 +274,8 @@ function chatRows(rows) {
 function listPage() {
   const all = teams();
   const active = all.filter(jobs => jobs.some(isActive));
-  const rows = view === 'chats' ? chats() : view === 'active' ? active : all.filter(jobs => !jobs.some(isActive));
+  // A job that needs you is shown once, in the Needs you strip, whose card opens it.
+  const rows = view === 'chats' ? chats() : view === 'active' ? active.filter(jobs => !jobs.every(needsUser)) : all.filter(jobs => !jobs.some(isActive));
   const paged = paginate(rows, page, PAGE_SIZE);
   const asking = all.flatMap(asksOf);
   const views = options([['active', active.length ? `Active · ${active.length}` : 'Active'], ['history', 'History'], ['chats', 'Conversations']]);
@@ -283,7 +284,7 @@ function listPage() {
   const about = { active: summary, history: () => '<span>Everything that has been quiet for half an hour</span>', chats: () => '<span>Every job of a chat in one conversation</span>' }[view]();
   return `<div class="page-head"><div>${HEADING}<p class="dg-summary">${about}</p></div>${segmented('dgview', views, view)}</div>`
     + (asking.length ? `<div class="dg-needs"><span class="dg-label">Needs you</span>${asking.map(r => card(r)).join('')}</div>` : '')
-    + (view === 'chats' ? chatRows(paged.rows) : paged.rows.length ? board : emptyState()) + pager('dg', paged);
+    + (view === 'chats' ? chatRows(paged.rows) : paged.rows.length ? board : asking.length ? '' : emptyState()) + pager('dg', paged);
 }
 
 const grid = rows => `<div class="dg-grid">${rows.map(jobCard).join('')}</div>`;

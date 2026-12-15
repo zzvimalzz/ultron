@@ -1125,6 +1125,7 @@ ol.dg-help-rows li::before { content: counter(row); grid-row: span 2; display: g
 .dg-day { align-self: center; padding: 2px var(--sp-3); border-radius: 999px; background: var(--hover); color: var(--text-3); font-size: var(--fs-caption); }
 .dg-hero.chat { grid-template-columns: minmax(0, 1fr); }
 .dg-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.dg-ask-head[data-open] { cursor: pointer; }
 .dg-chats { display: flex; flex-direction: column; gap: var(--sp-2); max-width: var(--dg-w); }
 .dg-chat-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); color: var(--text); font: 400 var(--fs-small)/var(--lh-small) var(--font); text-align: left; cursor: pointer; }
 .dg-chat-row:hover { background: var(--hover); }
