@@ -15,7 +15,7 @@ const PROVIDERS = {
   claude: { label: 'Claude', web: 'https://claude.ai', download: 'https://claude.ai/download', defaultTarget: 'claude-desktop', cliTarget: 'claude-cli', multiDesktop: true },
   chatgpt: { label: 'ChatGPT', web: 'https://chatgpt.com', download: 'https://chatgpt.com/download', defaultTarget: 'chatgpt-desktop', cliTarget: 'codex-cli', multiDesktop: false, color: 1 },
   opencode: { label: 'OpenCode', web: 'https://opencode.ai', download: 'https://opencode.ai/download', defaultTarget: 'opencode-desktop', cliTarget: 'opencode-cli', multiDesktop: false, color: 0 },
-  gemini: { label: 'Gemini', web: 'https://gemini.google.com', defaultTarget: 'web', multiDesktop: true, color: 1 },
+  gemini: { label: 'Gemini', web: 'https://gemini.google.com', defaultTarget: 'web', multiDesktop: true, color: 9 },
   grok: { label: 'Grok', web: 'https://grok.com', defaultTarget: 'web', multiDesktop: true, color: 0 },
 };
 const isLaunchOnly = provider => !CLIS[provider];

@@ -38,6 +38,16 @@ test('codex: usage is the delta between cumulative totals', () => {
   assert.equal(first[1], 'gpt-6-luna');
 });
 
+test('codex: wrapped hub output identifies the chat that started a delegation', () => {
+  const reply = JSON.stringify({ content: [{ type: 'text', text: 'Started d-123abc: Plan by Claude' }] });
+  const rec = readLines(emptyRecord(), 'chatgpt', jsonl([{
+    timestamp: '2026-01-01T00:00:00.000Z',
+    type: 'response_item',
+    payload: { type: 'custom_tool_call_output', output: [{ type: 'input_text', text: 'Script completed' }, { type: 'input_text', text: reply }] },
+  }]));
+  assert.deepEqual(rec.delegatedJobs, ['d-123abc']);
+});
+
 test('claude: recent actions, title and turn end are read from the transcript', () => {
   const t = Date.parse('2026-01-05T10:00:00Z');
   const assistant = (offset, content, stop) => ({ type: 'assistant', sessionId: 's', cwd: 'x', timestamp: new Date(t + offset).toISOString(), message: { id: `m${offset}`, content, stop_reason: stop } });

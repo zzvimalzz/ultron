@@ -14,6 +14,7 @@ process.env.HOME = home;
 const store = require('../src/hub/delegations');
 const { createDelegate } = require('../src/main/delegate');
 const { createUsage } = require('../src/main/usage');
+const { emptyRecord, readLines } = require('../src/main/usage/parsers');
 const { claudeTurn, jsonl } = require('./fixtures');
 
 const SERVER = path.join(__dirname, '..', 'src', 'hub', 'server.js');
@@ -97,7 +98,7 @@ test('an answer, a follow-up and a stop travel through the record', async () => 
     assert.doesNotMatch(text(await caller.tool('crew')), /Delegation d-/, 'and only once');
     assert.match(text(await caller.tool('delegation', { id: job.id, wait: true })), /Explorer by Claude 2 .* · done\n\nFound it\./);
 
-    await caller.tool('delegation_reply', { id: job.id, text: 'And the tests?' });
+    assert.match(text(await caller.tool('delegation_reply', { id: job.id, text: 'And the tests?' })), /remains read-only.*start an implement job/);
     const after = store.get(job.id);
     assert.deepStrictEqual([after.state, after.thread.at(-1).type, after.thread.at(-1).text], ['queued', 'reply', 'And the tests?']);
     assert.match(store.followUpOf(after, 'Claude 1'), /followed up:\n\nAnd the tests\?/);
@@ -230,7 +231,8 @@ runnable('the runner starts the account\'s own CLI read-only, keeps its session 
   // Codex's arguments carry quotes a batch file can't take apart, so its stand-in is a Node script.
   fs.writeFileSync(path.join(bin, 'codex.js'), `const fs = require('fs'), path = require('path');
 const args = process.argv.slice(2);
-fs.writeFileSync(path.join(__dirname, 'codex-args.txt'), args.join(' '));
+  fs.writeFileSync(path.join(__dirname, 'codex-args.txt'), args.join(' '));
+  fs.writeFileSync(path.join(__dirname, 'codex-argv.json'), JSON.stringify(args));
 process.stdin.resume();
 process.stdin.on('end', () => {
   fs.writeFileSync(args[args.indexOf('-o') + 1], 'Reviewed it.');
@@ -325,6 +327,28 @@ process.stdin.on('end', () => {
   const again2 = await finished(third.id);
   assert.strictEqual(again2.sessionId, THREAD, 'ChatGPT carries on in its one session too');
   assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), new RegExp(`^exec resume --json -o .* ${THREAD} -$`));
+
+  const reference = path.join(project, 'mascot reference.png');
+  fs.writeFileSync(reference, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3ZkAAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: accounts.map(a => ({ ...a, tier: 'paid' })) }));
+  const caller = hub('c1');
+  try {
+    const input = { kind: 'plan', task: 'Describe the reference', images: [path.basename(reference)] };
+    assert.match(text(await caller.tool('delegate', { ...input, to: 'Claude 1' })), /require a ChatGPT delegate/);
+    assert.match(text(await caller.tool('delegate', { ...input, images: ['missing.png'] })), /Image must exist/);
+    const started = text(await caller.tool('delegate', input));
+    const imageJob = started.match(/Started (d-[0-9a-f]{6}): Plan by ChatGPT/)[1];
+    chats = [{ ...asking[0], delegatedJobs: [imageJob] }];
+    runner.tick();
+    assert.strictEqual((await finished(imageJob)).state, 'done');
+    const argv = () => JSON.parse(fs.readFileSync(path.join(bin, 'codex-argv.json'), 'utf8'));
+    assert.deepStrictEqual(argv().slice(-3), [`--image=${reference}`, '--', '-']);
+    assert.match(text(await caller.tool('delegation_reply', { id: imageJob, text: 'Check it again', images: [reference] })), /Sent\./);
+    store.update(imageJob, record => store.post(record, 'ultron', 'note', 'Waits for the session to be free'));
+    runner.tick();
+    assert.strictEqual((await finished(imageJob)).state, 'done');
+    assert.deepStrictEqual(argv().slice(-4), [THREAD, `--image=${reference}`, '--', '-']);
+  } finally { chats = asking; caller.stop(); }
 
   // ChatGPT has no session id until its CLI reports one, and jobs started together still share it.
   chats = [{ ...asking[0], id: 'other-chat' }];
@@ -505,13 +529,52 @@ process.stdin.on('end', () => {
   const { repo, git } = makeRepo('runner-repo');
   const notes = [];
   let always = false;
+  let askingSessions = [];
   const runner = createDelegate({
-    accounts: () => accounts, onChange: () => {}, notify: title => notes.push(title), sessionsOf: () => [], repliesOf: () => ({}),
+    accounts: () => accounts, onChange: () => {}, notify: title => notes.push(title), sessionsOf: () => askingSessions, repliesOf: () => ({}),
     isAllowed: () => always, remember: () => { always = true; },
   });
   const ask = (kind, to = 'c1') => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to, kind, task: 'Add a feature file', folder: repo });
   const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
   const claudeArgs = () => fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8');
+
+  const plan = store.create({ from: { agent: 'c1', provider: 'claude', cwd: home }, to: 'g1', kind: 'plan', task: 'Plan the feature', folder: home });
+  store.update(plan.id, r => ({
+    ...store.post(r, 'ultron', 'note', 'Ultron could not tell which chat asked, so this job has a session of its own'),
+    state: 'done', sessionId: THREAD, result: 'Add the feature file', endedAt: Date.now(),
+  }));
+  const parsed = readLines(emptyRecord(), 'claude', jsonl([{
+    type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: `Started ${plan.id}: Plan by ChatGPT` }] }] },
+  }]));
+  askingSessions = [
+    { id: 'actual-asker', account: 'c1', cwd: repo, started: plan.createdAt - 1000, lastActivity: plan.createdAt, delegatedJobs: parsed.delegatedJobs },
+    { id: 'newer-unrelated', account: 'c1', cwd: home, started: plan.createdAt - 500, lastActivity: plan.createdAt + 100 },
+  ];
+  runner.tick();
+  assert.strictEqual(store.get(plan.id).askerSession, 'actual-asker');
+  assert.ok(!store.get(plan.id).thread.some(m => m.type === 'note'));
+  fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: accounts.map(a => ({ ...a, tier: 'paid' })) }));
+  const planner = hub('c1');
+  try {
+    const reply = text(await planner.tool('delegation_reply', { id: plan.id, text: 'Go ahead and make the changes', implement: true }));
+    const continuedId = reply.match(/Started (d-[0-9a-f]{6}): Implement/)[1];
+    assert.strictEqual(runner.implement(plan.id), continuedId, 'the UI and hub use the same pending continuation');
+    always = true;
+    runner.tick();
+    assert.deepStrictEqual([store.get(continuedId).approval, store.get(continuedId).sessionId], ['pending', null]);
+    runner.approve(continuedId, 'once');
+    runner.tick();
+    const continued = await finished(continuedId);
+    assert.deepStrictEqual([continued.state, continued.sessionId, continued.askerSession], ['done', THREAD, 'actual-asker']);
+    assert.ok(continued.commit);
+    const codexArgs = fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8');
+    assert.ok(codexArgs.startsWith(`exec -C ${continued.workdir} resume `));
+    assert.ok(codexArgs.includes('sandbox_mode=workspace-write'));
+    assert.ok(!fs.existsSync(path.join(repo, 'sky.png')));
+    runner.discard(continuedId);
+  } finally { planner.stop(); }
+  notes.length = 0;
+  always = false;
 
   const job = ask('implement');
   runner.tick();
@@ -895,7 +958,7 @@ test('a job that finds no account with room waits for the one that is back soone
     const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false });
     runner.tick();
     assert.strictEqual(store.get(job.id).state, 'queued', 'it is not started before its time');
-    store.update(job.id, () => ({ notBefore: Date.now() - 1000 }));
+    store.update(job.id, () => ({ notBefore: Date.now() - 1000, createdAt: Date.now() - 60_000 }));
     runner.tick();
     assert.strictEqual(store.get(job.id).error, 'Not signed in', 'at its time it is started like any other');
   } finally { caller.stop(); }

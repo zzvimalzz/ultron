@@ -7,6 +7,12 @@ export const COLORS = [
   { name: 'Blue', hex: '#3987e5' }, { name: 'Clay', hex: '#d97757' }, { name: 'Aqua', hex: '#1baf7a' },
   { name: 'Amber', hex: '#eda100' }, { name: 'Pink', hex: '#e87ba4' }, { name: 'Green', hex: '#2fa84f' },
   { name: 'Violet', hex: '#7c6ce6' }, { name: 'Red', hex: '#e34948' },
+  { name: 'Periwinkle', hex: '#a4b4ff' }, { name: 'Teal', hex: '#08858e' }, { name: 'Plum', hex: '#834266' },
+  { name: 'Lime', hex: '#a3bf43' }, { name: 'Slate', hex: '#59758a' }, { name: 'Copper', hex: '#ad7044' },
+  { name: 'Indigo', hex: '#474cae' }, { name: 'Coral', hex: '#ff7566' }, { name: 'Mint', hex: '#79d8b4' },
+  { name: 'Sky', hex: '#5cc4ed' }, { name: 'Gold', hex: '#d5bd53' }, { name: 'Fuchsia', hex: '#c74cad' },
+  { name: 'Olive', hex: '#747f32' }, { name: 'Burgundy', hex: '#a23d4d' }, { name: 'Sand', hex: '#cbb391' },
+  { name: 'Lavender', hex: '#caa0e5' },
 ];
 // Slot 0: the text colour, so black in the light theme and white in the dark one.
 export const MONO = { name: 'Black and white', hex: 'var(--text)' };

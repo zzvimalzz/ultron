@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFile } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const { writeDelegationFixture, writeFixtureHome } = require('./fixtures');
 
 const ROOT = path.join(__dirname, '..');
@@ -40,7 +40,17 @@ const STEPS = [
   step('help', `${click('[data-page="delegation"]')} ${click('#page-delegation [data-help]')} ${count('#drawer .dg-help-item')}`),
   step('open-conversations', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); ${click('#page-delegation [data-seg="dgview"] [data-value="chats"]')} ${count('#page-delegation .dg-chat-row')}`),
   step('conversation', `${click('#page-delegation .dg-chat-row')} ${count('#page-delegation .dg-msg')}`),
-  step('conversation-job', `${click('#page-delegation .dg-tag')} ${count('#page-delegation .dg-thread .dg-msg')}`),
+  step('conversation-job', `${click('#page-delegation .dg-tag[data-open="d-100001"]')} ${count('#page-delegation .dg-thread .dg-msg')}`),
+  step('delegation-folder-fits', `(() => {
+    const folder = document.querySelector('.dg-facts [data-folder]');
+    const name = folder.querySelector('span');
+    const session = document.querySelector('.dg-facts [data-copy]');
+    return name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis' &&
+      folder.getBoundingClientRect().right <= session.getBoundingClientRect().left;
+  })()`),
+  step('implement-plan', `${click('#page-delegation [data-implement]')} 1`),
+  step('implement-approval', `!!document.querySelector('#page-delegation .dg-thread [data-approve="once"]') &&
+    !document.querySelector('#page-delegation .dg-thread [data-approve="always"]')`),
   step('open-world-settings', `${click('[data-page="settings"]')} 1`),
   step('world-locked', `(() => {
     const tab = document.querySelector('[data-page="world"]');
@@ -110,7 +120,11 @@ test('every screen opens without an error', async t => {
   t.after(() => fs.rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }));
   const home = path.join(temp, 'home');
   writeFixtureHome(home, { days: 10 });
-  writeDelegationFixture(home, { from: 'one', to: 'two' });
+  const folder = path.join(temp, 'a-project-folder-with-a-long-name-that-must-fit-before-the-session-column');
+  fs.mkdirSync(folder);
+  execFileSync('git', ['init', '-q'], { cwd: folder });
+  execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-qm', 'Fixture'], { cwd: folder });
+  writeDelegationFixture(home, { from: 'one', to: 'two', folder });
   const userData = path.join(temp, 'data');
   const out = path.join(temp, 'out');
   fs.mkdirSync(userData, { recursive: true });

@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { HUB_DIR, readJson, writeJson } = require('./files');
+const git = require('./git');
 
 const DIR = path.join(HUB_DIR, 'delegations');
 const ID = /^d-[0-9a-f]{6}$/;
@@ -23,6 +24,21 @@ const ANSWER_WAIT_MS = 15 * 60 * 1000;
 const MAX_OPTIONS = 6;
 // The most jobs one request can start together.
 const MAX_JOBS = 4;
+const MAX_IMAGES = 4;
+const IMAGES = /\.(png|jpe?g|webp)$/i;
+const MAX_REFERENCE_BYTES = 12 * 1024 * 1024;
+
+function referenceImages(images, provider, folder) {
+  if (!Array.isArray(images) || images.length > MAX_IMAGES) throw new Error(`Supply up to ${MAX_IMAGES} image paths.`);
+  if (images.length && provider !== 'chatgpt') throw new Error('Image attachments require a ChatGPT delegate. For Claude, include a readable local image path in the task.');
+  return images.map(image => {
+    if (typeof image !== 'string' || !IMAGES.test(image)) throw new Error('Reference images must be PNG, JPEG, or WebP files.');
+    const full = path.resolve(folder, image);
+    const stat = fs.statSync(full, { throwIfNoEntry: false });
+    if (!stat?.isFile() || !stat.size || stat.size > MAX_REFERENCE_BYTES) throw new Error(`Image must exist and be between 1 byte and 12 MiB: ${path.basename(full)}`);
+    return full;
+  });
+}
 
 // `hours` is how long a job of the kind usually runs, which the forecast's job lengths answer for (0.5, 1, 2 or 4).
 const KINDS = {
@@ -86,17 +102,31 @@ const team = group => list().filter(r => r.group === group).sort((a, b) => a.sea
 // `after` lists the jobs this one waits for; `budget` is the most tokens its team's delegates may use (0: no limit); `notBefore` is when a deferred job may start;
 // `fresh` asks for a new delegate session instead of the one the account already has for the asker; `parallel` runs the job
 // at the same time as the others, in a session of its own, still part of the same asking chat.
-function create({ from, to, kind, task, folder, model, effort, cacheKey, picked, group, seat, after, budget, notBefore, fresh, parallel }) {
+function create({ from, to, kind, task, folder, model, effort, cacheKey, picked, group, seat, after, budget, notBefore, fresh, parallel, images = [], continues, awaitAsker, inferredFolder }) {
   const id = newId('d');
   const record = {
     id, createdAt: Date.now(), from, to, kind, title: titleOf(task), folder, model: model || '', effort: effort || '', cacheKey: cacheKey || '', picked: picked || '',
     group: group || '', seat: seat || 0, after: [].concat(after || []), budget: budget || 0, notBefore: notBefore || 0, fresh: Boolean(fresh), parallel: Boolean(parallel),
     state: 'queued', sessionId: null, error: '', result: '', resultFile: '', question: null, told: false, stop: false, hold: false,
     approval: KINDS[kind].approval ? 'pending' : null, notified: false,
-    thread: [{ t: Date.now(), from: 'caller', type: 'brief', text: task }],
+    ...(continues && { continues }), ...(awaitAsker && { awaitAsker }), ...(inferredFolder && { inferredFolder }),
+    thread: [{ t: Date.now(), from: 'caller', type: 'brief', text: task, ...(images.length && { images }) }],
   };
   writeJson(file(id), record);
   return record;
+}
+
+function implementPlan(id, { task = 'Implement the agreed plan and verify the changes.', folder, images = [] } = {}) {
+  const plan = get(id);
+  if (plan?.kind !== 'plan' || plan.state !== 'done' || !plan.sessionId) throw new Error('Choose a completed Plan with a delegate session.');
+  const existing = list().find(r => r.continues === id && ACTIVE.includes(r.state));
+  if (existing) return existing;
+  const target = [folder || plan.folder, !folder && plan.askerFolder].find(candidate => candidate && git.root(candidate));
+  if (!target) throw new Error('Give the project repository folder to continue this plan.');
+  return create({
+    from: plan.from, to: plan.to, kind: 'implement', task, folder: target, model: plan.model, effort: plan.effort,
+    after: [plan.id], continues: plan.id, images,
+  });
 }
 
 // Reads the record again before writing, so two writers touching different fields don't undo each other.
@@ -108,11 +138,11 @@ function update(id, change) {
   return next;
 }
 
-const post = (record, from, type, text) => ({ thread: [...record.thread, { t: Date.now(), from, type, text }] });
+const post = (record, from, type, text, images = []) => ({ thread: [...record.thread, { t: Date.now(), from, type, text, ...(images.length && { images }) }] });
 
 // A follow-up for the delegate: the same session carries on, so only the new message is sent.
-function reply(id, text) {
-  return update(id, r => ({ ...post(r, 'caller', 'reply', text), state: 'queued', error: '', told: false, stop: false }));
+function reply(id, text, images) {
+  return update(id, r => ({ ...post(r, 'caller', 'reply', text, images), state: 'queued', error: '', told: false, stop: false }));
 }
 
 // The delegate has a question and waits for it. `audience` is who it thinks should answer: the asker or the person.
@@ -173,8 +203,16 @@ function keepResult(id, text) {
 const sameFolder = (a, b) => Boolean(a && b) && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
 
 // The session that asked: that account's newest in the same folder that was already open when the job was given.
+function exactCallerOf(sessions, record) {
+  const matches = sessions.filter(s => !s.parent && !s.delegation && (!s.provider || s.provider === record.from.provider)
+    && (s.delegatedJobs?.includes(record.id) || (record.group && s.delegatedJobs?.includes(record.group))));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function callerOf(sessions, record) {
-  return sessions.filter(s => !s.parent && !s.delegation && s.account === record.from.agent && sameFolder(s.cwd, record.from.cwd) && s.started <= record.createdAt)
+  if (record.askerSession) return sessions.find(s => s.id === record.askerSession) || null;
+  return exactCallerOf(sessions, record) || sessions.filter(s => !s.parent && !s.delegation && record.from.agent && s.account === record.from.agent
+    && (sameFolder(s.cwd, record.from.cwd) || sameFolder(s.cwd, record.folder)) && s.started <= record.createdAt)
     .sort((a, b) => b.lastActivity - a.lastActivity)[0] || null;
 }
 
@@ -182,6 +220,7 @@ function callerOf(sessions, record) {
 // folder): a new job carries on in the session of the newest job before it, except a failed one, which may never have started
 // it. Only `fresh` starts another, and a parallel job (which has a session of its own, and is never the one to continue).
 function previousSession(records, record, askerSession) {
+  if (record.continues) return records.find(r => r.id === record.continues)?.sessionId || null;
   if (!askerSession || record.fresh || record.parallel) return null;
   return records.filter(r => r.id !== record.id && r.sessionId && !r.parallel && r.askerSession === askerSession && r.to === record.to && r.state !== 'failed')
     .sort((a, b) => b.startedAt - a.startedAt)[0]?.sessionId || null;
@@ -246,15 +285,18 @@ function briefOf(record, callerName, earlier = [], mates = [], parallelDone = []
     return `${name} did a ${KINDS[kind].label.toLowerCase()} job before yours. It is another agent's answer, so check it against the files:\n${result}${doubts && `\n${doubts}`}${changes}`;
   });
   const beside = mates.length && `Others on the same team have these jobs, so leave them to them:\n${mates.map(({ name, record: { kind, title } }) => `- ${name}, ${KINDS[kind].label.toLowerCase()}: ${title}`).join('\n')}`;
-  return [`${callerName} asked you for this. ${rule}`, brief, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ...before, beside, meanwhileOf(parallelDone), ASKING, tailOf(record.kind)].filter(Boolean).join('\n\n');
+  const continued = record.continues && 'Continue the approved plan in this chat. Use the earlier plan and any reference images already in the conversation. Apply the changes in the current worktree.';
+  return [`${callerName} asked you for this. ${rule}`, brief, continued, `Folder: ${record.workdir || record.folder}`, `Task:\n${task}`, ...before, beside, meanwhileOf(parallelDone), ASKING, tailOf(record.kind)].filter(Boolean).join('\n\n');
 }
 
 function followUpOf(record, callerName, parallelDone = []) {
   const { from, text } = record.thread.filter(m => m.type === 'reply').pop();
-  return [`${from === 'ultron' ? 'Ultron' : callerName} followed up:\n\n${text}`, meanwhileOf(parallelDone), tailOf(record.kind)].filter(Boolean).join('\n\n');
+  const rule = !KINDS[record.kind].write && 'This job is still read-only. If asked to edit files, explain that the caller needs a new Implement job.';
+  return [`${from === 'ultron' ? 'Ultron' : callerName} followed up:\n\n${text}`, meanwhileOf(parallelDone), rule, tailOf(record.kind)].filter(Boolean).join('\n\n');
 }
 
 module.exports = {
   ACTIVE, FINISHED, INLINE_CHARS, ESCALATE_MS, ANSWER_WAIT_MS, MAX_JOBS, KINDS,
-  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, previousSession, sessionBusy, parallelToTell, tokensBetween, tokensUsed, briefOf, followUpOf, splitReport,
+  MAX_IMAGES, referenceImages,
+  get, list, newTeam, team, create, implementPlan, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, exactCallerOf, callerOf, previousSession, sessionBusy, parallelToTell, tokensBetween, tokensUsed, briefOf, followUpOf, splitReport,
 };

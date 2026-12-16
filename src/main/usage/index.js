@@ -104,7 +104,7 @@ function createUsage(cacheFile) {
       return [{
         id: path.basename(file).replace(/\.jsonl(\.zst)?$/, ''), sessionId: rec.sessionId, entrypoint: rec.entrypoint, parent: sub > 0 ? parts[sub - 1] : null, file,
         provider: rec.provider, account: attribute(file, rec, ctx, accounts), cwd: rec.cwd, started: rec.blocks[0]?.[0] || 0, lastActivity,
-        working: now - lastActivity < (rec.ended ? WORKING_MS : MID_TURN_MS),
+        working: now - lastActivity < (rec.ended ? WORKING_MS : MID_TURN_MS), delegatedJobs: rec.delegatedJobs,
         title: rec.title, model: rec.msgs.length ? rec.msgs[rec.msgs.length - 1][1] : rec.model, acts: rec.acts, codexCalls: rec.codexCalls, spawned: rec.spawned, delegation: jobs.get(rec.sessionId) || null,
       }];
     })), ctx.transcriptsOf);

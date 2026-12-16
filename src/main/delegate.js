@@ -18,6 +18,8 @@ const gate = require('./gate');
 const TICK_MS = 1500;
 // Enough for a whole team to run at once, as long as its jobs are in different sessions.
 const MAX_RUNNING = store.MAX_JOBS;
+const ASKER_GRACE_MS = 8000;
+const UNKNOWN_ASKER = 'Ultron could not tell which chat asked, so this job has a session of its own';
 const RUN_TIMEOUT_MS = 40 * 60 * 1000;
 // How many times failing tests go back to the delegate before the job is called done with them failing.
 const MAX_FIXES = 2;
@@ -62,7 +64,7 @@ const HEADLESS = {
     },
   },
   chatgpt: {
-    args: ({ id, sessionId, resume, out, write }) => ['exec', ...(resume ? ['resume'] : []), '--json', '-o', out, '--skip-git-repo-check',
+    args: ({ id, sessionId, resume, out, write, cwd }) => ['exec', ...(resume && write ? ['-C', cwd] : []), ...(resume ? ['resume'] : []), '--json', '-o', out, '--skip-git-repo-check',
       '-c', `sandbox_mode=${write ? 'workspace-write' : 'read-only'}`, ...codexHub(id), ...(resume ? [sessionId] : [])],
     answer: ({ out }) => fs.readFileSync(out, 'utf8'),
     // Codex names its session in the first line of its JSON output.
@@ -126,11 +128,24 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
   // The chat that asked is found as soon as a job is seen, not when it starts: that may be much later (approval, a deferral, a busy
   // session), when the chat is idle and no longer among the sessions Ultron lists.
   function bindAskers(records) {
-    const unbound = records.filter(r => r.state === 'queued' && !r.askerSession);
+    const unbound = records.filter(r => !r.askerExact);
     const sessions = unbound.length ? sessionsOf() : [];
     for (const r of unbound) {
-      const asker = store.callerOf(sessions, r);
-      if (asker) { store.update(r.id, () => ({ askerSession: asker.id })); r.askerSession = asker.id; }
+      const source = r.continues && store.get(r.continues);
+      const exact = store.exactCallerOf(sessions, r);
+      if (r.awaitAsker && !exact && Date.now() - r.createdAt < ASKER_GRACE_MS) continue;
+      const asker = exact || store.callerOf(sessions, r);
+      const session = source?.askerSession || asker?.id;
+      if (!session || (r.askerSession === session && !exact)) continue;
+      const askerFolder = source?.askerFolder || asker?.cwd;
+      const fields = { askerSession: session, askerFolder, askerExact: Boolean(exact || source?.askerExact) };
+      if (!r.from.agent && exact?.account) fields.from = { ...r.from, agent: exact.account };
+      if (r.state === 'queued' && r.inferredFolder && askerFolder) fields.folder = askerFolder;
+      finish(r.id, current => ({
+        ...fields,
+        thread: current.thread.filter(m => !(m.type === 'note' && m.text === UNKNOWN_ASKER)),
+      }));
+      Object.assign(r, fields);
     }
   }
 
@@ -145,6 +160,18 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const exe = which(cli.command);
     if (!exe) return fail(`${cli.command} isn't installed`);
     if (!isFolder(record.folder)) return fail("That folder isn't there any more");
+    const message = record.thread.findLast(entry => entry.type !== 'note');
+    const followUp = message.type === 'reply';
+    let images;
+    try {
+      images = store.referenceImages((followUp ? message : record.thread[0]).images || [], account.provider, record.folder);
+    } catch (err) {
+      return fail(firstLine(err.message));
+    }
+    // cmd.exe expands percent variables even in quoted arguments.
+    if (/\.(cmd|bat)$/i.test(exe) && images.some(image => image.includes('%'))) {
+      return fail('Move reference images to a path without % before using a Codex command shim.');
+    }
     // A job that writes gets its own place to do it, made once; a follow-up goes back to the same one.
     let workspace = {};
     if (store.KINDS[record.kind].write && !record.workdir) {
@@ -152,7 +179,6 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     }
     const cwd = workspace.workdir || record.workdir || record.folder;
 
-    const followUp = record.thread[record.thread.length - 1].type === 'reply';
     // A job that comes after others is told what they answered, each time its brief is sent; a team's jobs also know of each other.
     const named = job => ({ name: nameOf(job.to), record: job });
     const earlier = followUp ? [] : record.after.map(id => named(store.get(id)));
@@ -167,8 +193,9 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const inherited = !record.sessionId && carried;
     const resume = followUp || Boolean(inherited);
     let sessionId = record.sessionId || inherited || (account.provider === 'claude' ? crypto.randomUUID() : null);
-    const args = [...spec.args({ id: record.id, sessionId, resume, out, mcpFile, write: store.KINDS[record.kind].write }),
+    const args = [...spec.args({ id: record.id, sessionId, resume, out, mcpFile, cwd, write: store.KINDS[record.kind].write }),
       ...(record.model ? cli.modelArgs(record.model) : []), ...(record.effort ? cli.effortArgs(record.effort) : [])];
+    if (images.length) args.push(...images.map(image => `--image=${image}`), '--');
     if (account.provider === 'chatgpt') args.push('-');
     const started = Date.now();
     // A record from before `runs` has had its earlier runs by now.
@@ -178,7 +205,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const { askerSession } = record;
     const notes = record.startedAt ? [] : [
       earlier.length && `Given ${earlier.map(e => `${e.name}'s ${store.KINDS[e.record.kind].label.toLowerCase()} answer`).join(' and ')}`,
-      !askerSession && !record.fresh && !record.parallel && 'Ultron could not tell which chat asked, so this job has a session of its own',
+      !askerSession && !record.fresh && !record.parallel && !record.continues && UNKNOWN_ASKER,
     ].filter(Boolean);
     finish(record.id, () => ({
       ...workspace, state: 'working', startedAt: record.startedAt || started, sessionId, hold: false, waitNoted: false, runs: [...runs, [started, null]],
@@ -259,7 +286,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       else if (r.stop && (r.state === 'queued' || r.state === 'held')) finish(r.id, () => ({ state: 'stopped', stop: false, hold: false, endedAt: Date.now() }));
       else if (r.hold && r.state === 'queued') finish(r.id, () => ({ state: 'held' }));
       else if (r.approval === 'pending' && r.state === 'queued') {
-        if (isAllowed(r)) { store.update(r.id, () => ({ approval: 'allowed' })); r.approval = 'allowed'; }
+        if (!r.continues && isAllowed(r)) { store.update(r.id, () => ({ approval: 'allowed' })); r.approval = 'allowed'; }
         else if (!r.notified) {
           // One question covers every job of a team that wants to change files.
           const asking = teamOf(r, records).filter(x => x.approval === 'pending');
@@ -289,6 +316,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     }
     // A job that fails to start takes no place, so the count is of what is running.
     for (const r of records.filter(x => x.state === 'queued' && !x.stop && !x.hold && x.approval !== 'pending').sort((a, b) => a.createdAt - b.createdAt)) {
+      if (r.awaitAsker && !r.askerSession && Date.now() - r.createdAt < ASKER_GRACE_MS) continue;
       if (r.notBefore > Date.now()) continue;
       if (r.after.length && !r.startedAt) {
         const earlier = r.after.map(id => store.get(id));
@@ -298,6 +326,10 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       if (running.size >= MAX_RUNNING) continue;
       const all = store.list();
       const previous = r.sessionId ? null : store.previousSession(all, r, r.askerSession);
+      if (r.continues && !r.sessionId && !previous) {
+        finish(r.id, () => ({ state: 'failed', error: 'The plan’s delegate session is missing', endedAt: Date.now() }));
+        continue;
+      }
       if (!store.sessionBusy(all, r, previous)) launch(r, previous);
       else if (!r.waitNoted) finish(r.id, x => ({ ...store.post(x, 'ultron', 'note', `Waits for ${nameOf(r.to)}'s session to be free`), waitNoted: true }));
     }
@@ -311,6 +343,11 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     resume(id) { store.resume(id); tick(); },
     // The user answering a question the delegate put to them.
     answer(id, text) { store.answer(id, 'user', text); onChange(); },
+    implement(id) {
+      const next = store.implementPlan(id);
+      onChange();
+      return next.id;
+    },
     // The user's choice on a job that wants to change files: 'once', 'always' or 'deny'.
     approve(id, choice) {
       const record = store.get(id);
@@ -318,7 +355,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       for (const job of teamOf(record, store.list()).filter(x => x.approval === 'pending')) {
         if (choice === 'deny') finish(job.id, r => ({ ...store.post(r, 'user', 'note', 'Denied'), approval: 'denied', state: 'failed', error: 'You denied this job', endedAt: Date.now() }));
         else {
-          if (choice === 'always') remember(job);
+          if (choice === 'always' && !job.continues) remember(job);
           finish(job.id, () => ({ approval: 'allowed' }));
         }
       }

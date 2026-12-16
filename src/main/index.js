@@ -35,7 +35,7 @@ const MICA = process.platform === 'win32' && Number(os.release().split('.')[2]) 
 const CLEAR = '#00000000';
 const windowBg = c => (MICA ? CLEAR : c.bg);
 // Reads repeat on every refresh, so they are only logged when they fail; these are logged every time.
-const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:updateCli', 'accounts:updateApp', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:merge', 'delegations:discard', 'delegations:open',
+const LOGGED_ACTIONS = new Set(['accounts:open', 'accounts:signIn', 'accounts:updateCli', 'accounts:updateApp', 'accounts:detect', 'sessions:open', 'handoff:continue', 'handoff:job', 'delegations:stop', 'delegations:pause', 'delegations:resume', 'delegations:answer', 'delegations:approve', 'delegations:implement', 'delegations:merge', 'delegations:discard', 'delegations:open',
   'memory:setDir', 'memory:confirm', 'memory:reject', 'memory:keep', 'memory:drop', 'skills:save', 'skills:remove', 'sync:save', 'sync:forget', 'setup:run', 'update:install']);
 const THEME = { dark: { bg: '#111110', fg: '#c9c8c2' }, light: { bg: '#f6f5f2', fg: '#3b3a37' } };
 
@@ -265,6 +265,7 @@ function registerIpc() {
   });
   handle('live:map', () => crew.liveMap(store.get(), usage.sessions(usageAccounts())));
   handle('delegations:list', () => delegate.view());
+  handle('delegations:implement', (_e, id) => delegate.implement(id));
   for (const action of ['stop', 'pause', 'resume', 'merge', 'discard']) handle(`delegations:${action}`, (_e, id) => delegate[action](id));
   for (const action of ['answer', 'approve']) handle(`delegations:${action}`, (_e, id, value) => delegate[action](id, value));
   handle('delegations:image', (_e, file) => delegate.image(file));
@@ -356,7 +357,7 @@ app.whenReady().then(async () => {
   curator.start();
   delegate = createDelegate({
     accounts: () => store.get().accounts,
-    sessionsOf: () => usage.sessions(usageAccounts()),
+    sessionsOf: () => usage.sessions(usageAccounts(), FOLDER_MS),
     repliesOf: ids => usage.repliesOf(ids),
     ranWith: ids => usage.ranWith(ids),
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },

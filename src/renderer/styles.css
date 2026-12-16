@@ -1173,13 +1173,14 @@ ol.dg-help-rows li::before { content: counter(row); grid-row: span 2; display: g
 .dg-facts > div > span:first-child { color: var(--text-3); font-size: var(--fs-caption); }
 .dg-facts > div { justify-content: center; }
 .dg-facts > div > small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: 12px; }
-.dg-facts b { font: 500 var(--fs-body)/var(--lh-body) var(--font); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.dg-facts b { max-width: 100%; font: 500 var(--fs-body)/var(--lh-body) var(--font); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .dg-split { display: flex; align-self: stretch; gap: 2px; height: 6px; overflow: hidden; border-radius: 3px; background: var(--active); }
 .dg-split i { min-width: 2px; background: var(--c); }
 .dg-legend { display: flex; justify-content: space-between; align-self: stretch; gap: var(--sp-3); color: var(--text-3); font-size: 12px; }
 .dg-legend i { display: inline-block; width: 7px; height: 7px; margin-right: 5px; background: var(--c); }
 .dg-copy { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; white-space: nowrap; padding: 0; border: 0; background: transparent; color: var(--text); font: 500 var(--fs-small)/var(--lh-small) var(--font-mono); cursor: pointer; }
 .dg-copy svg { flex: none; width: 13px; height: 13px; fill: none; stroke: var(--text-3); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dg-copy > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dg-copy:hover svg { stroke: var(--text); }
 .dg-hero ~ .dg-ask { max-width: var(--dg-w); margin-top: var(--sp-3); }
 .dg-hero ~ .dg-group { margin-top: var(--sp-6); }

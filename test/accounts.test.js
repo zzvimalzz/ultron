@@ -149,7 +149,8 @@ test('Gemini and Grok are launch-only: web target only, no CLI home, never in th
   assert.strictEqual(grok.color, 0, 'Grok starts black and white');
   assert.deepStrictEqual(availableTargets(gemini, [gemini, grok]).map(t => t.id), ['web']);
   assert.strictEqual(signedIn(gemini), false);
-  assert.deepStrictEqual(installs().gemini, { label: 'Gemini', color: 1, launchOnly: true });
+  assert.deepStrictEqual(installs().gemini, { label: 'Gemini', color: 9, launchOnly: true });
+  assert.strictEqual(gemini.color, 9, 'Gemini starts in periwinkle');
 
   const config = { accounts: [gemini, grok, claude], memory: { dir: TEMP } };
   publish(config, {}, []);

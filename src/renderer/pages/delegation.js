@@ -2,7 +2,7 @@ import { $, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { markdown } from '../lib/markdown.js';
-import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openDrawer, openModal, options, pager, paginate, segmented, skeleton, tip, toast } from '../lib/ui.js';
+import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openDrawer, openModal, options, pager, paginate, segmented, skeleton, tip, toast, withSpinner } from '../lib/ui.js';
 import { api, accountById, state as app, toastError } from '../lib/state.js';
 
 const PAGE_SIZE = 12;
@@ -200,7 +200,7 @@ function approvalCard(r, answerOnly) {
   const folders = unique(writers.map(x => x.folder)).map(folder => `<code title="${esc(folder)}">${esc(basename(folder))}</code>`).join(' and ');
   return `<div class="dg-ask" data-ask="${esc(r.id)}">${answerOnly ? '' : `<div class="dg-ask-head" data-open="${esc(r.id)}" role="link" tabindex="0">${pair(r)}<span><b>${esc(writers.map(x => x.title).join(' · '))}</b><small>${asker} wants permission</small></span></div>`}`
     + `<p>${asker} wants ${delegates} to change files in ${folders}. ${writers.length > 1 ? 'Each job' : 'It'} works in a separate copy on its own branch, Ultron runs the project's tests there, and nothing in your files changes until you merge it.</p>`
-    + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
+    + `<div class="dg-choices">${button('Allow once', { kind: 'primary', attrs: 'data-approve="once"' })}${r.continues ? '' : button('Always allow', { attrs: 'data-approve="always"' })}${button('Deny', { kind: 'danger', attrs: 'data-approve="deny"' })}</div></div>`;
 }
 
 function askCard(r, answerOnly = false) {
@@ -320,14 +320,19 @@ function message(m, r, i, chat = false) {
 const typing = (account, side) => `<div class="dg-msg ${side}" style="--acc:${colorHex(account.color)}"><span class="dg-face">${mascotSVG(account, 28)}</span><div class="dg-bub">${dots}</div></div>`;
 
 // Icons on the back button's row, at the right: pause (or resume) and stop. A job that is asking something can only be stopped.
-const channelKey = r => r.askerSession || r.group || r.id;
+const channelKey = r => {
+  const source = (r.continues && records.find(job => job.id === r.continues)) || r;
+  return source.askerSession || source.group || source.id;
+};
 const channelOf = r => records.filter(x => channelKey(x) === channelKey(r));
 const controls = (r, live) => {
   const id = esc(r.id);
   const pause = r.state === 'held' ? iconButton(`data-resume="${id}"`, ICONS.play, 'Resume')
     : r.state === 'queued' || r.state === 'working' ? iconButton(`data-pause="${id}"`, ICONS.pause, 'Pause') : '';
   const whole = channelOf(r).length > 1 ? button('Whole conversation', { kind: 'sm', attrs: `data-chat="${esc(channelKey(r))}"` }) : '';
-  return `<div class="dg-ctl">${whole}${live ? `${pause}${iconButton(`data-stop="${id}"`, ICONS.stop, 'Stop')}` : ''}</div>`;
+  const implement = r.kind === 'plan' && r.state === 'done' && r.sessionId
+    ? button('Implement this plan', { kind: 'primary sm', attrs: `data-implement="${id}"` }) : '';
+  return `<div class="dg-ctl">${whole}${implement}${live ? `${pause}${iconButton(`data-stop="${id}"`, ICONS.stop, 'Stop')}` : ''}</div>`;
 };
 
 // What a finished job left behind: a branch to merge or discard, or the images it made.
@@ -435,7 +440,7 @@ function detailPage(r) {
     + `<div class="dg-relay big ${r.state}">${person(from, 80, { side: 'from', detail: r.askerModel || 'Delegator' })}${track(r)}`
     + `${person(to, 80, { side: 'to', working: r.state === 'working', detail: `${r.model || 'Default model'}${r.effort ? ` · ${r.effort}` : ''}` })}</div>${timeline(r)}</section>`
     + `<div class="dg-facts">${fact('Time', elapsed([r]),`${stamp(r.createdAt)} to ${isLive(r) ? 'now' : stamp(r.endedAt || r.createdAt)}`)}${tokensFact(r, from, to)}`
-    + `${fact('Folder', `<button class="dg-copy" data-folder="${esc(r.folder)}" data-tip="${tip(r.folder)}">${ICONS.folder}${esc(basename(r.folder))}</button>`, esc(r.folder))}${fact('Session', session, `${esc(to.name)}'s ${r.parallel ? 'parallel ' : ''}session`)}</div>`
+    + `${fact('Folder', `<button class="dg-copy" data-folder="${esc(r.folder)}" data-tip="${tip(r.folder)}">${ICONS.folder}<span>${esc(basename(r.folder))}</span></button>`, esc(r.folder))}${fact('Session', session, `${esc(to.name)}'s ${r.parallel ? 'parallel ' : ''}session`)}</div>`
     + outcome(r)
     + reportCard(r)
     + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(r.thread.length, 'message')}${allImages(r).length ? ` · ${fmt.count(allImages(r).length, 'image')}` : ''}</span></header>`
@@ -540,6 +545,8 @@ export function mount(el) {
   on(root, 'click', '[data-reply-send]', btn => { const ask = btn.closest('[data-ask]'); sendReply(ask, ask.querySelector('[data-reply-text]').value); });
   on(root, 'keydown', '[data-reply-text]', (input, e) => { if (e.key === 'Enter') sendReply(input.closest('[data-ask]'), input.value); });
   on(root, 'click', '[data-approve]', btn => act('approve', btn.closest('[data-ask]').dataset.ask, btn.dataset.approve));
+  on(root, 'click', '[data-implement]', btn => withSpinner(btn, () => api.delegations.implement(btn.dataset.implement)
+    .then(async id => { await load(); show(id); })).catch(toastError));
   on(root, 'click', '[data-merge]', btn => api.delegations.merge(btn.dataset.merge).then(() => { toast('Merged'); return load(); }, toastError));
   on(root, 'click', '[data-folder]', btn => api.openPath(btn.dataset.folder));
   on(root, 'click', '[data-file]', btn => api.openPath(btn.dataset.file));

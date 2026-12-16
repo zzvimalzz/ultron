@@ -22,9 +22,13 @@ function appearance(draft) {
     + `${mascotSVG(preview(x.id), 30)}${x.label}</button>`).join('')}</div>`;
   const drawn = DRAWN[draft.provider];
   const swatches = [...(drawn?.mono ? [[0, MONO]] : []), ...COLORS.map((c, i) => [i + 1, c])];
+  const used = new Set(state.config.accounts.filter(a => a.id !== draft.id).map(a => a.color));
   return {
     look: `<div class="preview" style="--account:${colorHex(draft.color)}">${mascotSVG(draft, 104)}</div>`
-      + `<div class="swatches">${swatches.map(([slot, c]) => `<button class="swatch ${draft.color === slot ? 'on' : ''}" data-color="${slot}" aria-label="${c.name}" style="background:${c.hex}"></button>`).join('')}</div>`,
+      + `<div class="swatches">${swatches.map(([slot, c]) => {
+        const label = used.has(slot) ? `${c.name} (in use)` : c.name;
+        return `<button class="swatch ${draft.color === slot ? 'on' : ''}" data-color="${slot}" aria-label="${label}" aria-pressed="${draft.color === slot}" title="${label}" style="background:${c.hex}">${used.has(slot) ? '•' : ''}</button>`;
+      }).join('')}</div>`,
     fields: `${field('name', 'Name', draft.name, 'maxlength="32"')}${field('subtitle', 'Label', draft.subtitle, 'maxlength="40" placeholder="Optional"')}`
       + `<div class="field"><label>Accessory</label>${picks(drawn ? SHARED_ACCESSORIES : ACCESSORIES, 'accessory', id => ({ ...draft, mascot: { ...draft.mascot, accessory: id } }))}</div>`
       + (drawn ? '' : `<div class="field"><label>Eyes</label>${picks(EYES, 'eyes', id => ({ ...draft, mascot: { accessory: 'none', eyes: id } }))}</div>`),
@@ -227,6 +231,11 @@ async function addAccount() {
     const old = s.draft;
     if (!old || old.provider !== s.provider) {
       s.draft = await api.blankAccount(s.provider);
+      const used = new Set(state.config.accounts.filter(a => a.id !== old?.id).map(a => a.color));
+      if (used.has(s.draft.color)) {
+        const free = COLORS.findIndex((_, index) => !used.has(index + 1));
+        if (free >= 0) s.draft.color = free + 1;
+      }
       s.status = { cli: false, desktop: false };
     }
     await saveConfig({ accounts: [...state.config.accounts.filter(a => a.id !== old?.id), s.draft] });

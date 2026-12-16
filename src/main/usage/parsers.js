@@ -20,7 +20,7 @@ function addSkill(rec, t, name) {
 }
 
 function emptyRecord() {
-  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, effort: null, totals: null, title: null, acts: [], codexCalls: [], spawned: [], skills: {}, limitHit: null, ended: false };
+  return { sessionId: null, cwd: null, entrypoint: null, msgs: [], blocks: [], model: null, effort: null, totals: null, title: null, acts: [], codexCalls: [], spawned: [], delegatedJobs: [], skills: {}, limitHit: null, ended: false };
 }
 
 // Activity blocks: consecutive timestamps closer than IDLE_GAP_MS count as active time.
@@ -60,12 +60,23 @@ function addCodexCall(rec, t, command) {
 const SPAWN_RESULT = /Started session ".*?" \(session_id: (local_[0-9a-f-]{36})/;
 const SPAWNS_KEPT = 20;
 
-function addSpawns(rec, line) {
+const DELEGATION_RESULT = /^Started (?:team (g-[0-9a-f]{6}):|(d-[0-9a-f]{6}):)/;
+
+function addDelegation(rec, text) {
+  const match = text.match(DELEGATION_RESULT);
+  if (!match) return;
+  const id = match[1] || match[2];
+  if (!rec.delegatedJobs.includes(id)) rec.delegatedJobs.push(id);
+  if (rec.delegatedJobs.length > 100) rec.delegatedJobs.shift();
+}
+
+function readClaudeToolResults(rec, line) {
   const d = parseJson(line);
   if (d?.type !== 'user' || !Array.isArray(d.message?.content)) return;
   for (const block of d.message.content) {
     if (block.type !== 'tool_result') continue;
     const text = Array.isArray(block.content) ? block.content.map(c => c.text || '').join('') : String(block.content || '');
+    if (!block.is_error) addDelegation(rec, text);
     const id = text.match(SPAWN_RESULT)?.[1];
     if (id && !rec.spawned.includes(id)) rec.spawned.push(id);
   }
@@ -95,7 +106,7 @@ function readClaudeLine(rec, line) {
     return;
   }
   if (!line.includes('"type":"assistant"')) {
-    if (line.includes('(session_id: local_')) addSpawns(rec, line);
+    if (line.includes('(session_id: local_') || (line.includes('"type":"tool_result"') && line.includes('Started '))) readClaudeToolResults(rec, line);
     if (line.includes('[Request interrupted by user')) rec.ended = true;
     return;
   }
@@ -155,7 +166,8 @@ function readCodexLine(rec, line) {
   const t = Date.parse(line.slice(CODEX_PREFIX.length, CODEX_PREFIX.length + 24));
   const head = line.slice(0, 200);
   if (!Number.isNaN(t) && /"type":"(response_item|event_msg)"/.test(head)) addActivity(rec, t);
-  if (!CODEX_PARSED.test(head)) return;
+  const delegationOutput = /"type":"(?:custom_tool_call_output|function_call_output)"/.test(head) && line.includes('Started ');
+  if (!delegationOutput && !CODEX_PARSED.test(head)) return;
   const d = parseJson(line);
   if (!d) return;
   const p = d.payload || {};
@@ -169,6 +181,14 @@ function readCodexLine(rec, line) {
     rec.cwd ||= p.cwd || null;
   }
   if (Number.isNaN(t)) return;
+  if (delegationOutput) {
+    const chunks = Array.isArray(p.output) ? p.output.map(c => c.text) : [p.output];
+    for (const chunk of chunks) {
+      if (typeof chunk !== 'string' || !chunk.includes('Started ')) continue;
+      const content = parseJson(chunk)?.content;
+      addDelegation(rec, Array.isArray(content) ? content.map(c => c.text || '').join('') : chunk);
+    }
+  }
   if (d.type === 'event_msg' && (p.type === 'task_started' || p.type === 'task_complete')) rec.ended = p.type === 'task_complete';
   if (d.type === 'response_item' && /call$/.test(p.type || '')) {
     addAct(rec, t, ...codexCall(p));
