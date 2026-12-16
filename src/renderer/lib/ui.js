@@ -125,16 +125,17 @@ function pickSelect(btn) {
 export function paginate(items, page, size) {
   const pages = Math.max(1, Math.ceil(items.length / size));
   const current = Math.min(Math.max(0, page), pages - 1);
-  return { rows: items.slice(current * size, current * size + size), page: current, pages, total: items.length, size };
+  const from = current * size;
+  const rows = items.slice(from, from + size);
+  return { rows, page: current, pages, from, to: from + rows.length, total: items.length };
 }
 
-export function pager(name, { page, pages, total, size }) {
-  if (pages <= 1) return '<div class="pager"></div>';
-  const from = page * size + 1;
-  const to = Math.min(total, from + size - 1);
-  return `<div class="pager"><span>${from}–${to} of ${total}</span>`
-    + `<button class="icon-btn" data-page-of="${name}" data-step="-1" ${page === 0 ? 'disabled' : ''} aria-label="Previous page"><svg viewBox="0 0 16 16"><path d="M10 4L6 8l4 4"/></svg></button>`
-    + `<button class="icon-btn" data-page-of="${name}" data-step="1" ${page >= pages - 1 ? 'disabled' : ''} aria-label="Next page"><svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg></button></div>`;
+// `from` and `to` are the shown stretch of `total` items: from a `paginate` result, or any other window.
+export function pager(name, { from, to, total }) {
+  if (from === 0 && to >= total) return '<div class="pager"></div>';
+  return `<div class="pager"><span>${from + 1}–${to} of ${total}</span>`
+    + `<button class="icon-btn" data-page-of="${name}" data-step="-1" ${from === 0 ? 'disabled' : ''} aria-label="Previous page"><svg viewBox="0 0 16 16"><path d="M10 4L6 8l4 4"/></svg></button>`
+    + `<button class="icon-btn" data-page-of="${name}" data-step="1" ${to >= total ? 'disabled' : ''} aria-label="Next page"><svg viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg></button></div>`;
 }
 
 export function onPage(root, handler) {

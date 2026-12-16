@@ -110,16 +110,16 @@ function createUsage(cacheFile) {
     })), ctx.transcriptsOf);
   }
 
-  // Tokens each of these sessions has used, by session id.
-  function tokensOf(ids) {
+  // The replies each of these sessions has had, as [time, tokens], by session id. A session's subagents write files of their own.
+  function repliesOf(ids) {
     const wanted = new Set(ids);
-    const used = {};
+    const sessions = new Map();
     for (const rec of Object.values(scanner.records())) {
       if (!wanted.has(rec.sessionId)) continue;
-      const seen = new Set();
-      used[rec.sessionId] = rec.msgs.reduce((sum, m) => (seen.has(m[6]) ? sum : (seen.add(m[6]), sum + m[2] + m[3] + m[4] + m[5])), 0);
+      const replies = sessions.get(rec.sessionId) || sessions.set(rec.sessionId, new Map()).get(rec.sessionId);
+      for (const m of rec.msgs) if (!replies.has(m[6])) replies.set(m[6], [m[0], m[2] + m[3] + m[4] + m[5]]);
     }
-    return used;
+    return Object.fromEntries([...sessions].map(([id, replies]) => [id, [...replies.values()]]));
   }
 
   // The model (and, where the transcript says, effort) each of these sessions last ran with, by session id.
@@ -159,7 +159,7 @@ function createUsage(cacheFile) {
     return used;
   }
 
-  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, tokensOf, ranWith, limitHits, skillUse, ready: () => Boolean(ctx) };
+  return { refresh, query, lastDay, snapshot, hourly, stretches, sessions, repliesOf, ranWith, limitHits, skillUse, ready: () => Boolean(ctx) };
 }
 
 module.exports = { createUsage, linkCallers, linkSpawned };

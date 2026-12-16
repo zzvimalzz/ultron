@@ -65,8 +65,9 @@ let records = null;
 let view = 'active';
 let page = 0;
 let openId = null;
-let chatPage = null;
-let chatPages = 1;
+// Where the shown stretch of a conversation ends; null follows the newest message.
+let chatEnd = null;
+let chatTotal = 0;
 let zoom = null;
 const expanded = new Set();
 
@@ -442,16 +443,16 @@ function detailPage(r) {
     + '</section>';
 }
 
-// Every job of one asking chat as a single conversation: all messages in the order they were sent, a page at a time, the
-// newest page first. Each bubble says who it is to and which job it belongs to.
+// Every job of one asking chat as a single conversation: all messages in the order they were sent, a page at a time. The
+// pages are counted back from the newest message, so the one that opens is full. Each bubble says who it is to and which job
+// it belongs to.
 function channelPage(jobs) {
   const entries = jobs.flatMap(r => r.thread.map((m, i) => [m, r, i])).sort((a, b) => a[0].t - b[0].t);
-  const shown = paginate(entries, chatPage ?? Infinity, CHAT_SIZE);
-  chatPages = shown.pages;
-  chatPage = shown.page === shown.pages - 1 ? null : shown.page;
-  const latest = chatPage === null;
+  chatTotal = entries.length;
+  const to = chatEnd ?? chatTotal;
+  const shown = { from: Math.max(0, to - CHAT_SIZE), to, total: chatTotal };
   let day = '';
-  const rows = shown.rows.map(([m, r, i]) => {
+  const rows = entries.slice(shown.from, to).map(([m, r, i]) => {
     const today = fmt.dm(m.t);
     const divider = today === day ? '' : `<div class="dg-day">${fmt.weekday(m.t)} ${today}</div>`;
     day = today;
@@ -465,7 +466,7 @@ function channelPage(jobs) {
     + `<p class="dg-sub">${fmt.count(jobs.length, 'job')} · ${fmt.count(entries.length, 'message')} · started ${stamp(entries[0][0].t)}</p></div>`
     + `<div class="dg-chips">${[...jobs].sort((a, b) => a.createdAt - b.createdAt).map(r => `<button class="dg-chip" data-open="${esc(r.id)}"><span class="dg-tone ${toneOf(r)}"><i></i></span>${esc(kindOf(r))}<small>${esc(accountFor(r.to).name)}</small></button>`).join('')}</div></section>`
     + `<section class="dg-chat"><header><b>Conversation</b><span>${fmt.count(entries.length, 'message')}</span></header>`
-    + `${pager('chat', shown)}<div class="dg-thread">${rows.join('')}${latest ? typers.join('') + asks.join('') : ''}</div>${pager('chat', shown)}</section>`;
+    + `${pager('chat', shown)}<div class="dg-thread">${rows.join('')}${chatEnd === null ? typers.join('') + asks.join('') : ''}</div>${pager('chat', shown)}</section>`;
 }
 
 function draw() {
@@ -497,7 +498,7 @@ function sendReply(askEl, text) {
   if (text.trim()) act('answer', askEl.dataset.ask, text.trim());
 }
 
-const show = id => { openId = id; chatPage = null; draw(); $('#scroller').scrollTop = openId?.startsWith('chat:') ? 1e9 : 0; };
+const show = id => { openId = id; chatEnd = null; draw(); $('#scroller').scrollTop = openId?.startsWith('chat:') ? 1e9 : 0; };
 const copy = (text, done) => navigator.clipboard.writeText(text).then(() => toast(done));
 
 // A picture of a job at full size, with the others of the job a key away.
@@ -520,7 +521,13 @@ export function mount(el) {
   draw();
   onSegment(root, 'dgview', value => { view = value; page = 0; draw(); });
   onPage(root, (name, by) => {
-    if (name === 'chat') { chatPage = Math.max(0, (chatPage ?? chatPages - 1) + by); draw(); $('#scroller').scrollTop = 0; return; }
+    if (name === 'chat') {
+      const end = (chatEnd ?? chatTotal) + by * CHAT_SIZE;
+      chatEnd = end < chatTotal ? end : null;
+      draw();
+      $('#scroller').scrollTop = 0;
+      return;
+    }
     page += by;
     draw();
   });
