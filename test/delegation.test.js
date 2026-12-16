@@ -13,6 +13,8 @@ process.env.USERPROFILE = home;
 process.env.HOME = home;
 const store = require('../src/hub/delegations');
 const { createDelegate } = require('../src/main/delegate');
+const { createUsage } = require('../src/main/usage');
+const { claudeTurn, jsonl } = require('./fixtures');
 
 const SERVER = path.join(__dirname, '..', 'src', 'hub', 'server.js');
 const project = path.join(home, 'project');
@@ -241,15 +243,15 @@ process.stdin.on('end', () => {
     { id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome },
     { id: 'g1', name: 'ChatGPT', provider: 'chatgpt', cliHome: codexHome },
   ];
-  const used = { asker: 100 };
+  // A session's replies, as [time, tokens]. One not listed here has had a single reply of 1234.
+  const used = { asker: [] };
   const asking = [{ id: 'asker', account: 'c1', cwd: project, started: 0, lastActivity: Date.now() }];
   let chats = asking;
   const questions = [];
   const runner = createDelegate({
     accounts: () => accounts, onChange: () => {}, notify: (title) => questions.push(title),
     sessionsOf: () => chats,
-    // A session has used nothing until a job has it, then 1234.
-    tokensOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? (store.list().some(r => r.sessionId === id) ? 1234 : 0)])),
+    repliesOf: ids => Object.fromEntries(ids.map(id => [id, used[id] ?? [[store.list().find(r => r.sessionId === id)?.startedAt, 1234]]])),
     ranWith: ids => Object.fromEntries(ids.filter(id => id !== 'asker').map(id => [id, { model: 'Opus 9', effort: 'xhigh' }])),
   });
   const ask = (to, kind, extra = {}) => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to, kind, task: 'Look at the parser', folder: project, model: '', effort: '', ...extra });
@@ -276,14 +278,20 @@ process.stdin.on('end', () => {
   await finished(first.id);
   assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${done.sessionId} `));
 
+  // Replies the scan reads after the process has ended still count.
+  const own = [store.get(first.id).runs.at(-1)[0], 2000];
+  used[done.sessionId] = [own];
+  assert.strictEqual(runner.view().find(r => r.id === first.id).tokens, 2000);
+
   // A new job to the same account carries on in that session, and only asking for a new one starts another.
-  used[done.sessionId] = 5000;
   const again = ask('c1', 'plan');
   runner.tick();
   const carried = await finished(again.id);
-  assert.deepStrictEqual([carried.sessionId, carried.runBase], [done.sessionId, null], 'it carries on in the same session and has counted its run');
+  assert.strictEqual(carried.sessionId, done.sessionId, 'it carries on in the same session');
+  used[done.sessionId] = [own, [carried.runs[0][0], 3000]];
+  assert.strictEqual(runner.view().find(r => r.id === again.id).tokens, 3000);
   assert.match(fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8'), new RegExp(`--resume ${done.sessionId} `));
-  assert.strictEqual(runner.view().find(r => r.id === first.id).tokens, 1234, 'a later job in the session does not add to an earlier job');
+  assert.strictEqual(runner.view().find(r => r.id === first.id).tokens, 2000, 'a later job in the session does not add to an earlier job');
   const fresh = ask('c1', 'plan', { fresh: true });
   runner.tick();
   const separate = await finished(fresh.id);
@@ -317,6 +325,17 @@ process.stdin.on('end', () => {
   const again2 = await finished(third.id);
   assert.strictEqual(again2.sessionId, THREAD, 'ChatGPT carries on in its one session too');
   assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), new RegExp(`^exec resume --json -o .* ${THREAD} -$`));
+
+  // ChatGPT has no session id until its CLI reports one, and jobs started together still share it.
+  chats = [{ ...asking[0], id: 'other-chat' }];
+  const together = [ask('g1', 'plan'), ask('g1', 'review')];
+  runner.tick();
+  assert.deepStrictEqual(together.map(r => store.get(r.id).state), ['working', 'queued']);
+  await finished(together[0].id);
+  runner.tick();
+  await finished(together[1].id);
+  assert.match(fs.readFileSync(path.join(bin, 'codex-args.txt'), 'utf8'), new RegExp(`^exec resume --json -o .* ${THREAD} -$`));
+  chats = asking;
 
   const loggedOut = ask('c1', 'review');
   fs.rmSync(path.join(claudeHome, '.credentials.json'));
@@ -365,7 +384,7 @@ process.stdin.on('end', () => {
   const paused = ask('c1', 'plan');
   runner.tick();
   await until(() => store.get(paused.id).state === 'working');
-  used.asker = 700;
+  used.asker = [[0, 100], [Date.now(), 600]];
   assert.strictEqual(runner.view().find(r => r.id === paused.id).askerTokens, 600);
   runner.pause(paused.id);
   const held = await until(() => store.get(paused.id).state === 'held' && store.get(paused.id));
@@ -487,7 +506,7 @@ process.stdin.on('end', () => {
   const notes = [];
   let always = false;
   const runner = createDelegate({
-    accounts: () => accounts, onChange: () => {}, notify: title => notes.push(title), sessionsOf: () => [], tokensOf: () => ({}),
+    accounts: () => accounts, onChange: () => {}, notify: title => notes.push(title), sessionsOf: () => [], repliesOf: () => ({}),
     isAllowed: () => always, remember: () => { always = true; },
   });
   const ask = (kind, to = 'c1') => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to, kind, task: 'Add a feature file', folder: repo });
@@ -606,7 +625,7 @@ runnable('a job that comes after another waits for it and is given its answer; a
   const notes = [];
   const runner = createDelegate({
     accounts: () => [{ id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: title => notes.push(title),
-    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false,
+    sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false,
   });
   const ask = (kind, extra = {}) => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: project }, to: 'c1', kind, task: 'Look at it', folder: project, ...extra });
   const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
@@ -708,7 +727,7 @@ runnable('failing tests go back to the delegate, up to twice, and a script the d
   git('commit', '-q', '-m', 'tests');
   const runner = createDelegate({
     accounts: () => [{ id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: () => {},
-    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => true,
+    sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => true,
   });
   const run = async () => {
     const job = store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to: 'c1', kind: 'implement', task: 'Add the feature file', folder: repo });
@@ -813,7 +832,7 @@ runnable('the report the delegate gives is kept on the job and read back through
   fs.writeFileSync(path.join(home, '.ultron', 'crew.json'), JSON.stringify({ agents: [agent('c1', 'Claude 1'), agent('c2', 'Claude 2')] }));
   const runner = createDelegate({
     accounts: () => [{ id: 'c2', name: 'Claude 2', provider: 'claude', cliHome: claudeHome }], onChange: () => {}, notify: () => {},
-    sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false,
+    sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false,
   });
   const job = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Check it', folder: project });
   runner.tick();
@@ -831,7 +850,7 @@ test('a request that passes its token budget is stopped, and one without a budge
   for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
   const runner = createDelegate({
     accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [],
-    tokensOf: ids => Object.fromEntries(ids.map(id => [id, 6000])), isAllowed: () => false,
+    repliesOf: ids => Object.fromEntries(ids.map(id => [id, [[Date.now(), 6000]]])), isAllowed: () => false,
   });
   const ask = extra => {
     const record = store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: project }, to: 'c1', kind: 'review', task: 'Look', folder: project, ...extra });
@@ -873,7 +892,7 @@ test('a job that finds no account with room waits for the one that is back soone
     assert.match(text(await caller.tool('delegation', { id: job.id })), /Waits for its limit to reset: it starts /);
 
     for (const r of store.list()) if (r.id !== job.id) store.update(r.id, () => ({ state: 'stopped' }));
-    const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [], tokensOf: () => ({}), isAllowed: () => false });
+    const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false });
     runner.tick();
     assert.strictEqual(store.get(job.id).state, 'queued', 'it is not started before its time');
     store.update(job.id, () => ({ notBefore: Date.now() - 1000 }));
@@ -898,22 +917,43 @@ test('a delegate account keeps one session per asking session, whatever the kind
 });
 
 test('a job waits its turn while another is in its session', () => {
-  const job = (id, state, sessionId = 's1') => ({ id, state, sessionId });
-  assert.strictEqual(store.sessionBusy([job('a', 'working')], 's1', 'n'), true);
-  assert.strictEqual(store.sessionBusy([job('a', 'waiting')], 's1', 'n'), true, 'a delegate that asked a question is still in it');
-  assert.strictEqual(store.sessionBusy([job('a', 'queued')], 's1', 'n'), false, 'a job still in line does not hold it');
-  assert.strictEqual(store.sessionBusy([job('a', 'working', 's2')], 's1', 'n'), false, 'another session is free');
-  assert.strictEqual(store.sessionBusy([job('n', 'working')], 's1', 'n'), false, 'a job is not in its own way');
-  assert.strictEqual(store.sessionBusy([job('a', 'working', null)], null, 'n'), false, 'a first start has no session to wait for');
+  const job = (id, state, sessionId = 's1', extra = {}) => ({ id, state, sessionId, askerSession: 'a1', to: 'c2', ...extra });
+  const busy = (other, previous = 's1', extra = {}) => store.sessionBusy([other], job('n', 'queued', null, extra), previous);
+  assert.strictEqual(busy(job('a', 'working')), true);
+  assert.strictEqual(busy(job('a', 'waiting')), true, 'a delegate that asked a question is still in it');
+  assert.strictEqual(busy(job('a', 'queued')), false, 'a job still in line does not hold it');
+  assert.strictEqual(busy(job('a', 'working', 's2')), false, 'another session is free');
+  assert.strictEqual(busy(job('n', 'working')), false, 'a job is not in its own way');
+  assert.strictEqual(busy(job('a', 'working', null), null), true, 'a session still to be named is waited for');
+  assert.strictEqual(busy(job('a', 'working', null, { fresh: true }), 's1'), true, 'a new session is the one to carry on in');
+  assert.strictEqual(busy(job('a', 'working', null, { parallel: true }), null), false);
+  assert.strictEqual(busy(job('a', 'working', null, { to: 'c3' }), null), false);
+  assert.strictEqual(busy(job('a', 'working', null), null, { fresh: true }), false, 'a job that wants its own session does not wait');
 });
 
-test('each job counts only what the session grew by while its own runs went on', () => {
-  const used = { s1: 1500 };
-  assert.strictEqual(store.tokensUsed({ sessionId: 's1' }, used), 1500, 'a record from before counts the whole session');
-  assert.strictEqual(store.tokensUsed({ sessionId: null }, used), 0, 'a job not started yet has none');
-  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 300, runBase: null }, used), 300, 'between runs the session growing is another job\'s');
-  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 300, runBase: 1000 }, used), 800, 'a run in progress adds its growth so far');
-  assert.strictEqual(store.tokensUsed({ sessionId: 's1', ownTokens: 0, runBase: 2000 }, used), 0);
+test('each job counts the replies written during its own runs', () => {
+  const replies = { s1: [[10, 1], [20, 2], [30, 4], [40, 8]] };
+  const used = extra => store.tokensUsed({ sessionId: 's1', ...extra }, replies);
+  assert.strictEqual(used({ runs: [[5, 15], [25, 35]] }), 5, 'between runs the session growing is another job\'s');
+  assert.strictEqual(used({ runs: [[25, null]] }), 12, 'a run in progress counts its replies so far');
+  assert.strictEqual(used({ endedAt: 30 }), 7, 'a record from before counts its session up to its end');
+  assert.strictEqual(used({}), 15);
+  assert.strictEqual(used({ sessionId: null }), 0, 'a job not started yet has none');
+});
+
+test('a session\'s replies include its subagents\' and count each once', async () => {
+  const cliHome = path.join(home, 'replies-home');
+  const t = Date.now() - 60000;
+  const write = (file, ids) => {
+    const full = path.join(cliHome, 'projects', 'p', file);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, jsonl(ids.flatMap(id => claudeTurn({ sessionId: 's', cwd: project, t, model: 'claude-x', id }))));
+  };
+  write('s.jsonl', ['a', 'b']);
+  write(path.join('s', 'subagents', 'agent-1.jsonl'), ['b', 'c']);
+  const usage = createUsage(path.join(home, 'replies-cache.json'));
+  await usage.refresh([{ id: 'c1', provider: 'claude', cliHome }]);
+  assert.deepStrictEqual(usage.repliesOf(['s']).s, [[t, 1160], [t, 1160], [t, 1160]]);
 });
 
 test('a caller waiting on a job that waits its turn is told when the job in front of it asks something', async () => {

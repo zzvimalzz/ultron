@@ -187,20 +187,29 @@ function previousSession(records, record, askerSession) {
     .sort((a, b) => b.startedAt - a.startedAt)[0]?.sessionId || null;
 }
 
-// A session has one process at a time, so a job waits its turn while another is in it.
+// A session has one process at a time, so a job waits its turn while another is in it. ChatGPT's CLI names a new session only
+// after it has started, so a job also waits for one that is still to name the session it would carry on in.
 const IN_SESSION = ['working', 'waiting'];
-const sessionBusy = (records, sessionId, except) => Boolean(sessionId) && records.some(r => r.id !== except && r.sessionId === sessionId && IN_SESSION.includes(r.state));
+function sessionBusy(records, record, previous) {
+  const session = record.sessionId || previous;
+  const follows = !record.sessionId && !record.fresh && !record.parallel && record.askerSession;
+  return records.some(r => r.id !== record.id && IN_SESSION.includes(r.state)
+    && (r.sessionId ? r.sessionId === session : follows && !r.parallel && r.askerSession === record.askerSession && r.to === record.to));
+}
 
 // Parallel jobs that finished in a session of their own: the main session hasn't seen them, so its next message tells it
 // (once: `passedOn`). Only a job in the main session does, not another parallel one.
 const parallelToTell = (records, record) => (record.parallel || !record.askerSession ? []
   : records.filter(r => r.parallel && r.state === 'done' && !r.passedOn && r.askerSession === record.askerSession && r.to === record.to));
 
-// What a job added to its delegate's session. Runs in one session never overlap, so each adds what the session grew by while
-// it ran: `ownTokens` for the runs that ended, plus the growth since `runBase` while a process runs (null between runs).
-// A record from before this has no `runBase` and counts the whole session.
-const tokensUsed = (r, used) => (r.runBase === undefined ? used[r.sessionId] || 0
-  : (r.ownTokens || 0) + (r.runBase === null ? 0 : Math.max(0, (used[r.sessionId] || 0) - r.runBase)));
+// What a session used between two moments; `replies` are its [time, tokens].
+const tokensBetween = (replies = [], from = 0, to = Infinity) => replies.reduce((sum, [t, n]) => (t >= from && t <= to ? sum + n : sum), 0);
+
+// What a job used in its delegate's session. Jobs can share a session and their runs never overlap, so each counts the replies
+// written during its own `runs` ([start, end], the end null while it goes on). They are counted from the transcript every time,
+// because the last replies are read after the process has ended. A record from before this has no `runs` and counts its
+// session up to the job's end.
+const tokensUsed = (r, replies) => (r.runs || [[0, r.endedAt]]).reduce((sum, [from, to]) => sum + tokensBetween(replies[r.sessionId], from, to ?? Infinity), 0);
 
 const tailOf = kind => `Answer in plain text, at most ${KINDS[kind].words} words. Name files by path. Say what you could not check. Then end with one last line: RESULT and this JSON, filled in: {"summary":"one sentence","confidence":"high, medium or low","files":["paths you name"],"open":["what you could not check"]}`;
 
@@ -247,5 +256,5 @@ function followUpOf(record, callerName, parallelDone = []) {
 
 module.exports = {
   ACTIVE, FINISHED, INLINE_CHARS, ESCALATE_MS, ANSWER_WAIT_MS, MAX_JOBS, KINDS,
-  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, previousSession, sessionBusy, parallelToTell, tokensUsed, briefOf, followUpOf, splitReport,
+  get, list, newTeam, team, create, update, post, reply, ask, answer, escalate, resume, keepResult, cached, cache, prune, sameFolder, callerOf, previousSession, sessionBusy, parallelToTell, tokensBetween, tokensUsed, briefOf, followUpOf, splitReport,
 };
