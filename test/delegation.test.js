@@ -269,7 +269,7 @@ process.stdin.on('end', () => {
   assert.match(args, new RegExp(`--session-id ${done.sessionId} `));
   assert.match(args, /--tools Read,Grep,Glob,Bash/);
   assert.match(args, /--permission-mode dontAsk/);
-  assert.match(args, /--mcp-config "?[^ "]*ultron-delegation-d-[0-9a-f]{6}\.mcp\.json"? --strict-mcp-config/);
+  assert.match(args, /--mcp-config "?[^ "]*runs\\d-[0-9a-f]{6}\\mcp\.json"? --strict-mcp-config/);
   assert.match(args, /--allowedTools .*mcp__ultron-hub__ask/);
   assert.match(args, /--model claude-opus-x --effort high/);
   const seen = runner.view().find(r => r.id === first.id);
@@ -972,6 +972,9 @@ test('a delegate account keeps one session per asking session, whatever the kind
   assert.strictEqual(previous([past(), past({ id: 'q', sessionId: 's2', startedAt: 9 })], next()), 's2', 'the newest job decides');
   for (const kind of ['implement', 'generate']) assert.strictEqual(previous([past()], next({ kind })), 's1', `${kind} carries on too`);
   assert.strictEqual(previous([past({ kind: 'implement' })], next()), 's1', 'and so does what comes after it');
+  const split = [past({ kind: 'implement' }), past({ id: 'q', sessionId: 's2', startedAt: 9 })];
+  assert.strictEqual(previous(split, next({ kind: 'review', after: ['p'] })), 's1', 'a chained review stays with the implementation even after a later job split off');
+  assert.strictEqual(previous(split, next({ kind: 'review', after: ['p'], fresh: true })), null);
   assert.strictEqual(previous([past()], next({ fresh: true })), null, 'a new session is only on request');
   assert.strictEqual(previous([past()], next(), 'a2'), null, 'another asking session gets its own');
   assert.strictEqual(previous([past()], next(), null), null, 'an asker that is not known gets its own');
@@ -1069,4 +1072,39 @@ test('jobs to one account in a request say they take turns, unless one is parall
     assert.strictEqual(store.list().find(r => r.title === 'Check D').parallel, true);
     assert.strictEqual(store.list().find(r => r.title === 'Check C').parallel, false);
   } finally { caller.stop(); }
+});
+
+runnable('a job goes on while Ultron is closed, and is picked up when it opens again', async t => {
+  const bin = path.join(home, 'bin-restart');
+  const claudeHome = path.join(home, 'claude-home-restart');
+  for (const dir of [bin, claudeHome]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(claudeHome, '.credentials.json'), '{}');
+  // Stays busy until the test lets it finish.
+  fakeCli(bin, 'claude', 'more > nul\r\n:busy\r\nif exist "%~dp0finish" goto out\r\nping -n 2 127.0.0.1 > nul\r\ngoto busy\r\n:out\r\necho {"result":"Still here.","is_error":false}\r\n');
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped', finishNotified: true }));
+  const accounts = [{ id: 'c1', name: 'Claude 1', provider: 'claude', cliHome: claudeHome }];
+  const options = `{ accounts: () => ${JSON.stringify(accounts)}, onChange() {}, notify() {}, sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false }`;
+  const ask = () => store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c1', kind: 'review', task: 'Look at the parser', folder: project, model: '', effort: '' });
+
+  const job = ask();
+  // Another process stands in for the Ultron that started it, and is gone before the job ends.
+  const ultron = `require(${JSON.stringify(require.resolve('../src/main/delegate'))}).createDelegate(${options}).tick(); process.exit();`;
+  execFileSync(process.execPath, ['-e', ultron], { stdio: 'ignore' });
+  // A failed assertion must not leave the stand-in CLI waiting.
+  const finish = () => fs.writeFileSync(path.join(bin, 'finish'), '');
+  t.after(() => { if (fs.existsSync(bin)) finish(); });
+  const runner = createDelegate({ accounts: () => accounts, onChange: () => {}, notify: () => {}, sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => false });
+  runner.tick();
+  assert.strictEqual(store.get(job.id).state, 'working', 'it is still running, not failed');
+  finish();
+  const done = await until(() => store.get(job.id).state !== 'working' && store.get(job.id));
+  assert.deepStrictEqual([done.state, done.result], ['done', 'Still here.']);
+  assert.ok(!fs.existsSync(path.join(home, '.ultron', 'runs', job.id)));
+
+  // A process id alone is not proof: without a host's beat, the job is over.
+  const lost = ask();
+  store.update(lost.id, () => ({ state: 'working', pid: process.pid }));
+  runner.tick();
+  assert.deepStrictEqual([store.get(lost.id).state, store.get(lost.id).error], ['failed', 'It stopped before it finished']);
 });

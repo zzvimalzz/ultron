@@ -2,20 +2,29 @@
 // Runs delegations: the job one account asked another for. The hub writes the request, this starts the target account's own CLI
 // headless in the job's folder, and the answer goes back into the record. A follow-up, or a resume after a pause, resumes the
 // same session. The delegate gets the hub in job mode, whose one tool (ask) puts a question in the record and waits.
+// The CLI runs under a host process (hub/job-host.js) that outlives Ultron, so a job goes on while Ultron is closed.
+const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const { CLIS, spawnCli, which, cliEnv, killTree, signedIn } = require('../hub/cli');
+const { CLIS, which, cliEnv, killTree, signedIn } = require('../hub/cli');
 const { SERVER } = require('./agents');
 const store = require('../hub/delegations');
 const { log } = require('../hub/log');
+const { HUB_DIR, readJson, unpacked } = require('../hub/files');
+const { runFiles } = require('../hub/job-host');
 const { isFolder } = require('./folders');
 const { needsOwnHome } = require('./limits');
 const worktree = require('./worktree');
 const gate = require('./gate');
 
+const HOST = unpacked(require.resolve('../hub/job-host'));
+// A run's prompt, output and ending, kept until its job concludes so an Ultron opened later can still read them.
+const runDir = id => path.join(HUB_DIR, 'runs', id);
 const TICK_MS = 1500;
+const POLL_MS = 250;
+// A host touches its beat every second; one this old is gone, and its process id may belong to something else by now.
+const STALE_MS = 30 * 1000;
 // Enough for a whole team to run at once, as long as its jobs are in different sessions.
 const MAX_RUNNING = store.MAX_JOBS;
 const ASKER_GRACE_MS = 8000;
@@ -73,6 +82,10 @@ const HEADLESS = {
 };
 
 const firstLine = text => String(text || '').trim().split('\n')[0].slice(0, 160);
+const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const answerFile = id => path.join(runDir(id), 'answer.txt');
+const beating = file => { try { return Date.now() - fs.statSync(file).mtimeMs < STALE_MS; } catch { return false; } };
+const isAlive = pid => { try { return Boolean(pid) && process.kill(pid, 0); } catch { return false; } };
 
 // What a finished job that wrote leaves for the caller to find: the commit on its branch, or the images it saved.
 function keep(record) {
@@ -149,7 +162,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     }
   }
 
-  const endRuns = runs => runs?.map(([from, to]) => [from, to ?? Date.now()]);
+  const endRuns = (runs, at) => runs?.map(([from, to]) => [from, to ?? at]);
 
   // `carried` is the session this account already has for the asker, if any.
   function launch(record, carried) {
@@ -186,13 +199,17 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const caller = accountOf(record.from.agent)?.name || 'Another account';
     const parallelDone = store.parallelToTell(store.list(), record);
     const spec = HEADLESS[account.provider];
-    const out = path.join(os.tmpdir(), `ultron-delegation-${record.id}.txt`);
-    const mcpFile = path.join(os.tmpdir(), `ultron-delegation-${record.id}.mcp.json`);
+    const dir = runDir(record.id);
+    // A follow-up needs an empty folder, or the last run's ending would be read as its own.
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const out = answerFile(record.id);
+    const mcpFile = path.join(dir, 'mcp.json');
     if (spec.mcpConfig) fs.writeFileSync(mcpFile, JSON.stringify(spec.mcpConfig(record.id)));
     // A first start carries on in the session this account already has for the asker, with a full brief; a follow-up sends only the new message.
     const inherited = !record.sessionId && carried;
     const resume = followUp || Boolean(inherited);
-    let sessionId = record.sessionId || inherited || (account.provider === 'claude' ? crypto.randomUUID() : null);
+    const sessionId = record.sessionId || inherited|| (account.provider === 'claude' ? crypto.randomUUID() : null);
     const args = [...spec.args({ id: record.id, sessionId, resume, out, mcpFile, cwd, write: store.KINDS[record.kind].write }),
       ...(record.model ? cli.modelArgs(record.model) : []), ...(record.effort ? cli.effortArgs(record.effort) : [])];
     if (images.length) args.push(...images.map(image => `--image=${image}`), '--');
@@ -200,65 +217,92 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const started = Date.now();
     // A record from before `runs` has had its earlier runs by now.
     const runs = record.runs || (record.sessionId ? [[0, record.endedAt || started]] : []);
-    const child = spawnCli(exe, args, { env: { ...cliEnv(account), ...spec.env }, cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
-    running.set(record.id, child.pid);
+    fs.writeFileSync(runFiles(dir).in, followUp ? store.followUpOf(record, caller, parallelDone) : store.briefOf({ ...record, ...workspace }, caller, earlier, mates, parallelDone));
+    // The first beat is written here, or an Ultron opened before the host has started would take the job for a dead one.
+    fs.writeFileSync(runFiles(dir).beat, '');
+    const child = spawn(process.execPath, [HOST, dir, String(RUN_TIMEOUT_MS), exe, ...args], {
+      env: { ...cliEnv(account), ...spec.env, ELECTRON_RUN_AS_NODE: '1' }, cwd, detached: true, stdio: 'ignore', windowsHide: true,
+    });
+    // A host that can't start has no process id, which reads as one that stopped.
+    child.once('error', () => {});
+    child.unref();
     const { askerSession } = record;
     const notes = record.startedAt ? [] : [
       earlier.length && `Given ${earlier.map(e => `${e.name}'s ${store.KINDS[e.record.kind].label.toLowerCase()} answer`).join(' and ')}`,
       !askerSession && !record.fresh && !record.parallel && !record.continues && UNKNOWN_ASKER,
     ].filter(Boolean);
     finish(record.id, () => ({
-      ...workspace, state: 'working', startedAt: record.startedAt || started, sessionId, hold: false, waitNoted: false, runs: [...runs, [started, null]],
+      ...workspace, state: 'working', startedAt: record.startedAt || started, sessionId, pid: child.pid, hold: false, waitNoted: false, runs: [...runs, [started, null]],
       ...(notes.length ? notes.reduce((r, text) => store.post(r, 'ultron', 'note', text), record) : {}),
     }));
 
-    let stdout = '';
-    let stderr = '';
-    const timer = setTimeout(() => { stderr = 'Timed out'; killTree(child.pid); }, RUN_TIMEOUT_MS);
-    const settle = err => {
-      clearTimeout(timer);
-      running.delete(record.id);
-      // Closed before anything else can start in the session.
-      store.update(record.id, r => ({ runs: endRuns(r.runs) }));
-      const { stop: stopped, hold: held } = store.get(record.id) || {};
-      const interrupted = stopped || held;
-      let text = '';
-      let report = null;
-      const saved = {};
-      try {
-        if (!interrupted && !err) ({ text, report } = store.splitReport(spec.answer({ stdout, out }).trim()));
-        if (!interrupted && !err && !text) err = new Error('No answer came back');
-        if (!interrupted && !err) Object.assign(saved, keep(store.get(record.id)));
-      } catch (e) { err = new Error(firstLine(stderr) || e.message); }
-      if (saved.note) text += `\n\n${saved.note}`;
-      fs.rmSync(out, { force: true });
-      fs.rmSync(mcpFile, { force: true });
-      const conclude = (state, answer, tests = null) => {
-        log('delegation.run', { id: record.id, kind: record.kind, to: record.to, provider: account.provider, state, ok: state !== 'failed', ms: Date.now() - started });
-        finish(record.id, r => ({
-          state, question: null, stop: false, ...(state === 'held' ? {} : { endedAt: Date.now() }),
-          error: state === 'failed' ? firstLine(err.message) : '',
-          ...(state === 'done' ? { ...store.post(r, 'delegate', 'result', answer), result: answer, resultFile: store.keepResult(r.id, answer), ...saved.fields, tests, report } : {}),
-        }));
-        if (state === 'done' && record.cacheKey) store.cache(record.cacheKey, answer);
-      };
-      const state = stopped ? 'stopped' : held ? 'held' : err ? 'failed' : 'done';
-      const job = state === 'done' && saved.fields?.commit && store.get(record.id);
-      const testing = job && gate.status(job);
-      if (testing === 'ready') return checkTests(job, text, conclude);
-      conclude(state, testing === 'changed' ? `${text}\n\nTests: not run, because the delegate changed the test script.` : text);
-    };
-    child.stdout.on('data', chunk => {
-      stdout += chunk;
-      const found = !sessionId && spec.sessionFrom?.(stdout);
-      if (found) { sessionId = found; store.update(record.id, () => ({ sessionId })); }
-    });
-    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-500); });
-    child.stdin.on('error', () => {});
-    child.stdin.end(followUp ? store.followUpOf(record, caller, parallelDone) : store.briefOf({ ...record, ...workspace }, caller, earlier, mates, parallelDone));
     for (const job of parallelDone) store.update(job.id, () => ({ passedOn: true }));
-    child.once('error', settle);
-    child.once('exit', () => settle());
+    follow(record.id, child.pid);
+  }
+
+  // Watches a run until its host is gone, whether this Ultron started it or one that has since been closed.
+  function follow(id, pid) {
+    running.set(id, pid);
+    const check = () => {
+      const alive = isAlive(pid);
+      noteSession(id);
+      if (alive) return;
+      clearInterval(timer);
+      settle(id);
+    };
+    const timer = setInterval(check, POLL_MS);
+    check();
+  }
+
+  // ChatGPT's CLI names a new session in its output, which a job waiting for that session needs as early as possible.
+  function noteSession(id) {
+    const record = store.get(id);
+    const spec = HEADLESS[accountOf(record?.to)?.provider];
+    if (record?.sessionId || !spec?.sessionFrom) return;
+    const sessionId = spec.sessionFrom(readText(runFiles(runDir(id)).out));
+    if (sessionId) store.update(id, () => ({ sessionId }));
+  }
+
+  function settle(id) {
+    running.delete(id);
+    const record = store.get(id);
+    const files = runFiles(runDir(id));
+    const clear = () => fs.rmSync(runDir(id), { recursive: true, force: true });
+    if (!record) return clear();
+    const account = accountOf(record.to);
+    const end = readJson(files.end, null);
+    const ended = end?.at || Date.now();
+    const started = record.runs?.at(-1)?.[0];
+    // Closed before anything else can start in the session.
+    store.update(id, r => ({ runs: endRuns(r.runs, ended) }));
+    const { stop: stopped, hold: held } = record;
+    const interrupted = stopped || held;
+    const failure = !account ? 'Its account was removed' : end ? end.error : 'It stopped before it finished';
+    let err = !interrupted && failure ? new Error(failure) : null;
+    let text = '';
+    let report = null;
+    const saved = {};
+    try {
+      if (!interrupted && !err) ({ text, report } = store.splitReport(HEADLESS[account.provider].answer({ stdout: readText(files.out), out: answerFile(id) }).trim()));
+      if (!interrupted && !err && !text) err = new Error('No answer came back');
+      if (!interrupted && !err) Object.assign(saved, keep(store.get(id)));
+    } catch (e) { err = new Error(firstLine(readText(files.err).slice(-500)) || e.message); }
+    if (saved.note) text += `\n\n${saved.note}`;
+    const conclude = (state, answer, tests = null) => {
+      log('delegation.run', { id, kind: record.kind, to: record.to, provider: account?.provider, state, ok: state !== 'failed', ms: Date.now() - started });
+      finish(id, r => ({
+        state, question: null, stop: false, ...(state === 'held' ? {} : { endedAt: tests ? Date.now() : ended }),
+        error: state === 'failed' ? firstLine(err.message) : '',
+        ...(state === 'done' ? { ...store.post(r, 'delegate', 'result', answer), result: answer, resultFile: store.keepResult(r.id, answer), ...saved.fields, tests, report } : {}),
+      }));
+      if (state === 'done' && record.cacheKey) store.cache(record.cacheKey, answer);
+      clear();
+    };
+    const state = stopped ? 'stopped' : held ? 'held' : err ? 'failed' : 'done';
+    const job = state === 'done' && saved.fields?.commit && store.get(id);
+    const testing = job && gate.status(job);
+    if (testing === 'ready') return checkTests(job, text, conclude);
+    conclude(state, testing === 'changed' ? `${text}\n\nTests: not run, because the delegate changed the test script.` : text);
   }
 
   // A request that set a budget is stopped once its delegates' sessions have used it up, finished ones included.
@@ -281,7 +325,8 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     for (const r of records) {
       const live = running.has(r.id);
       const asked = r.state === 'waiting' && r.question;
-      if (!live && (r.state === 'working' || r.state === 'waiting')) finish(r.id, x => ({ state: 'failed', error: 'Ultron closed while this was running', question: null, endedAt: Date.now(), runs: endRuns(x.runs) }));
+      // Ultron was closed while this ran: its host says whether it is still going, and what it left if not.
+      if (!live && (r.state === 'working' || r.state === 'waiting')) follow(r.id, beating(runFiles(runDir(r.id)).beat) ? r.pid : null);
       else if (live && (r.stop || r.hold)) killTree(running.get(r.id));
       else if (r.stop && (r.state === 'queued' || r.state === 'held')) finish(r.id, () => ({ state: 'stopped', stop: false, hold: false, endedAt: Date.now() }));
       else if (r.hold && r.state === 'queued') finish(r.id, () => ({ state: 'held' }));
@@ -336,7 +381,13 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
   }
 
   return {
-    start() { store.prune(r => { if (r.worktree && !r.merged) worktree.discard(r); }); setInterval(tick, TICK_MS); },
+    start() {
+      store.prune(r => {
+        if (r.worktree && !r.merged) worktree.discard(r);
+        fs.rmSync(runDir(r.id), { recursive: true, force: true });
+      });
+      setInterval(tick, TICK_MS);
+    },
     tick,
     stop(id) { store.update(id, () => ({ stop: true })); tick(); },
     pause(id) { store.update(id, () => ({ hold: true })); tick(); },
@@ -376,12 +427,23 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       const ids = records.flatMap(r => [r.sessionId, r.askerSession]).filter(Boolean);
       const replies = repliesOf(ids);
       const ran = ranWith(ids);
+      // A follow-up can stretch an earlier job over later ones in the same session, and the page adds them up, so each job
+      // counts the asker's tokens only from where the ones before it stopped.
+      const askerTokens = new Map();
+      const counted = new Map();
+      for (const r of records.filter(job => job.askerSession && job.startedAt).sort((a, b) => a.startedAt - b.startedAt)) {
+        const session = r.sessionId || r.id;
+        const from = Math.max(r.startedAt, counted.get(session) || 0);
+        const to = store.FINISHED.includes(r.state) ? r.endedAt : Infinity;
+        askerTokens.set(r.id, store.tokensBetween(replies[r.askerSession], from, to));
+        counted.set(session, Math.max(from, to));
+      }
       return records.map(r => ({
         ...r, tokens: store.tokensUsed(r, replies),
         model: ran[r.sessionId]?.model || r.model || accountOf(r.to)?.model || '',
         effort: ran[r.sessionId]?.effort || r.effort || accountOf(r.to)?.effort || '',
         askerModel: ran[r.askerSession]?.model || '',
-        askerTokens: r.askerSession && r.startedAt ? store.tokensBetween(replies[r.askerSession], r.startedAt, store.FINISHED.includes(r.state) ? r.endedAt : undefined) : 0,
+        askerTokens: askerTokens.get(r.id) || 0,
       }));
     },
   };

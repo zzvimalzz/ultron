@@ -217,13 +217,14 @@ function callerOf(sessions, record) {
 }
 
 // A delegate account keeps one session for each asking session, whatever the kind of job (both CLIs resume a session from any
-// folder): a new job carries on in the session of the newest job before it, except a failed one, which may never have started
-// it. Only `fresh` starts another, and a parallel job (which has a session of its own, and is never the one to continue).
+// folder). Prefer a prerequisite's session when the asking chat and delegate match, then the newest job in that chat.
+// Failed and parallel jobs do not become the session later jobs continue.
 function previousSession(records, record, askerSession) {
   if (record.continues) return records.find(r => r.id === record.continues)?.sessionId || null;
   if (!askerSession || record.fresh || record.parallel) return null;
-  return records.filter(r => r.id !== record.id && r.sessionId && !r.parallel && r.askerSession === askerSession && r.to === record.to && r.state !== 'failed')
-    .sort((a, b) => b.startedAt - a.startedAt)[0]?.sessionId || null;
+  const prior = records.filter(r => r.id !== record.id && r.sessionId && !r.parallel && r.askerSession === askerSession && r.to === record.to && r.state !== 'failed')
+    .sort((a, b) => b.startedAt - a.startedAt);
+  return (prior.find(r => record.after?.includes(r.id)) || prior[0])?.sessionId || null;
 }
 
 // A session has one process at a time, so a job waits its turn while another is in it. ChatGPT's CLI names a new session only

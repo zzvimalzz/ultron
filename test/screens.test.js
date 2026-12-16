@@ -38,9 +38,15 @@ const STEPS = [
   ]),
   step('skill', `${click('[data-page="settings"]')} ${click('[data-skill-new]')} ${count('#modal textarea')}`),
   step('help', `${click('[data-page="delegation"]')} ${click('#page-delegation [data-help]')} ${count('#drawer .dg-help-item')}`),
-  step('open-conversations', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); ${click('#page-delegation [data-seg="dgview"] [data-value="chats"]')} ${count('#page-delegation .dg-chat-row')}`),
-  step('conversation', `${click('#page-delegation .dg-chat-row')} ${count('#page-delegation .dg-msg')}`),
-  step('conversation-job', `${click('#page-delegation .dg-tag[data-open="d-100001"]')} ${count('#page-delegation .dg-thread .dg-msg')}`),
+  // One card for the plan, implementation and review of a session, another for the parallel job.
+  step('delegation-session-cards', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    ${count('#page-delegation .dg-job')} === 2 && ${count('#page-delegation .dg-job:is([data-open="d-100001"], [data-open="d-100004"])')} === 2`),
+  step('delegation-shared-thread', `${click('#page-delegation .dg-job[data-open="d-100001"]')}
+    ${count('#page-delegation .dg-relay.big .dg-m .mascot')} === 2 && ${count('#page-delegation .dg-facts .dg-split i')} === 2
+    && !document.querySelector('#page-delegation .dg-legend').textContent.includes('–')
+    && ${count('#page-delegation .dg-thread .dg-msg')} === 8
+    && [...new Set([...document.querySelectorAll('#page-delegation .dg-thread .dg-tag')].map(tag => tag.textContent))].join() === 'Plan,Implement,Review'
+    && !!document.querySelector('#page-delegation [data-merge="d-100002"]') && !document.querySelector('#page-delegation [data-open]')`),
   step('delegation-folder-fits', `(() => {
     const folder = document.querySelector('.dg-facts [data-folder]');
     const name = folder.querySelector('span');
@@ -48,9 +54,20 @@ const STEPS = [
     return name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === 'ellipsis' &&
       folder.getBoundingClientRect().right <= session.getBoundingClientRect().left;
   })()`),
+  step('open-conversations', `${click('#page-delegation [data-back]')} ${click('#page-delegation [data-seg="dgview"] [data-value="chats"]')} ${count('#page-delegation .dg-chat-row')}`),
+  step('conversation', `${click('#page-delegation .dg-chat-row')} ${count('#page-delegation .dg-msg')}`),
+  step('delegation-parallel-session', `${click('#page-delegation [data-back]')} ${click('#page-delegation [data-seg="dgview"] [data-value="active"]')}
+    ${click('#page-delegation .dg-job[data-open="d-100004"]')}
+    ${count('#page-delegation .dg-relay.big .dg-m .mascot')} === 2 && ${count('#page-delegation .dg-facts .dg-split i')} === 2
+    && ${count('#page-delegation .dg-thread .dg-msg')} === 30 && !document.querySelector('#page-delegation .dg-tag')`),
+  // The timeline follows the page shown, and its dots jump within it.
+  step('delegation-older-page', `${click('#page-delegation [data-page-of="chat"][data-step="-1"]')} ${click('#page-delegation .dg-dot')}
+    ${count('#page-delegation .dg-dot')} === 2 && ${count('#page-delegation .dg-thread .dg-msg')} === 2 && !!document.querySelector('#page-delegation .dg-msg.flash')`),
   step('implement-plan', `${click('#page-delegation [data-implement]')} 1`),
   step('implement-approval', `!!document.querySelector('#page-delegation .dg-thread [data-approve="once"]') &&
     !document.querySelector('#page-delegation .dg-thread [data-approve="always"]')`),
+  step('approval-in-parent-session', `${click('#page-delegation [data-back]')}
+    ${count('#page-delegation .dg-job')} === 2 && !!document.querySelector('#page-delegation .dg-job.ask[data-open="d-100004"]')`),
   step('open-world-settings', `${click('[data-page="settings"]')} 1`),
   step('world-locked', `(() => {
     const tab = document.querySelector('[data-page="world"]');

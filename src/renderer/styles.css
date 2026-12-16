@@ -1208,13 +1208,9 @@ ol.dg-help-rows li::before { content: counter(row); grid-row: span 2; display: g
 .dg-msg.flash .dg-bub { outline: 2px solid var(--acc); outline-offset: 2px; }
 .dg-bub > small { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: 4px; color: var(--text-3); font-size: var(--fs-caption); }
 .dg-bub > small b { color: var(--text-2); font-weight: 600; }
-.dg-to { color: var(--text-3); }
-.dg-tag { margin-left: auto; padding: 0 var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); background: transparent; color: var(--text-3); font: 500 11px/16px var(--font); cursor: pointer; }
-.dg-tag:hover { color: var(--text); background: var(--hover); }
+.dg-tag { margin-left: auto; padding: 0 var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--r-sm); font: 500 11px/16px var(--font); }
 .dg-tag + .dg-mcopy { margin-left: 0; }
 .dg-day { align-self: center; padding: 2px var(--sp-3); border-radius: 999px; background: var(--hover); color: var(--text-3); font-size: var(--fs-caption); }
-.dg-hero.chat { grid-template-columns: minmax(0, 1fr); }
-.dg-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .dg-ask-head[data-open] { cursor: pointer; }
 .dg-chats { display: flex; flex-direction: column; gap: var(--sp-2); max-width: var(--dg-w); }
 .dg-chat-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--surface); color: var(--text); font: 400 var(--fs-small)/var(--lh-small) var(--font); text-align: left; cursor: pointer; }
@@ -1222,9 +1218,6 @@ ol.dg-help-rows li::before { content: counter(row); grid-row: span 2; display: g
 .dg-chat-row b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .dg-chat-row span:not(.dg-tone), .dg-chat-row small { color: var(--text-3); font-size: var(--fs-caption); }
 .dg-empty-note { margin: var(--sp-4) 0; color: var(--text-3); font-size: var(--fs-small); }
-.dg-chip { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); border: 1px solid var(--border-strong); border-radius: 999px; background: var(--surface); color: var(--text); font: 500 var(--fs-caption)/var(--lh-caption) var(--font); cursor: pointer; }
-.dg-chip small { color: var(--text-3); font-size: var(--fs-caption); }
-.dg-chip:hover { background: var(--hover); }
 .dg-mcopy { display: grid; place-items: center; width: 22px; height: 22px; margin: -2px -8px -2px auto; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-3); cursor: pointer; opacity: 0; transition: opacity var(--dur-1) var(--ease-out); }
 .dg-mcopy svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .dg-bub:hover .dg-mcopy, .dg-mcopy:focus-visible { opacity: 1; }
