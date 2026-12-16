@@ -8,11 +8,12 @@ import * as forecast from './pages/forecast.js';
 import * as ultron from './pages/ultron.js';
 import * as delegation from './pages/delegation.js';
 import * as settings from './pages/settings.js';
+import * as world from './pages/world.js';
 import * as editor from './pages/editor.js';
 import * as setup from './pages/setup.js';
 import { mountHandoff } from './pages/handoff.js';
 
-const PAGES = { accounts, usage, forecast, ultron, delegation, settings };
+const PAGES = { accounts, usage, forecast, ultron, delegation, settings, world };
 const SHORTCUTS = { 1: 'accounts', 2: 'usage', 3: 'forecast', 4: 'ultron', 5: 'delegation', ',': 'settings' };
 // The forecast is cheap but not free, and only moves with the clock between events.
 const FORECAST_REFRESH_MS = 30000;
@@ -32,6 +33,9 @@ function moveNav() {
 }
 
 function show(page) {
+  if (page === 'world' && $('[data-page="world"]').hidden) return;
+  if (current === 'settings' && page !== 'settings') settings.resetAboutTaps();
+  if (current === 'world' && page !== 'world') world.leave();
   current = page;
   $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   $$('.page').forEach(p => p.classList.toggle('active', p.id === `page-${page}`));
@@ -103,6 +107,13 @@ async function boot() {
   applyTheme();
   $('#brandMark').innerHTML = brandSVG(26);
   for (const [name, page] of Object.entries(PAGES)) page.mount($(`#page-${name}`));
+  const worldTab = $('[data-page="world"]');
+  const showWorldTab = () => {
+    worldTab.hidden = !settings.worldEnabled();
+    if (worldTab.hidden && current === 'world') show('settings');
+  };
+  showWorldTab();
+  document.addEventListener('worldchange', showWorldTab);
   const showUpdate = update => {
     state.update = update;
     $('#updatePill').hidden = update.state !== 'ready';

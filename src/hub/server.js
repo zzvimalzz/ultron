@@ -133,7 +133,7 @@ function jobsBefore(after, seat) {
 }
 
 // Checks one job and settles who does it and with what, without creating anything. `planned` is the jobs checked before it.
-function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer, apart, fresh, parallel }, taken, planned) {
+function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer, apart, fresh, parallel, images = [] }, taken, planned) {
   const spec = delegations.KINDS[kind];
   if (!spec) throw new Error(`${kind ? `Unknown kind "${kind}"` : 'Each job needs a kind'}. Kinds: ${Object.keys(delegations.KINDS).join(', ')}.`);
   if (!task?.trim()) throw new Error('Each job needs a task.');
@@ -142,19 +142,21 @@ function planJob(crew, me, { to, kind, task, folder, model, effort, after, defer
   if (named && !canTake(named, spec)) throw new Error(`${spec.label} needs ${spec.providers.map(p => PROVIDER_NAMES[p]).join(' or ')}; ${named.name} is ${PROVIDER_NAMES[named.provider]}.`);
   const before = jobsBefore(after, planned.length);
   const unlike = kind === 'review' ? [...before.filter(Number.isInteger), ...(apart ? [apart] : [])].map(n => planned[n - 1].agent.provider) : [];
-  const { agent, why, notBefore } = named ? { agent: named } : pickAgent(crew, me, kind, taken, { unlike, defer });
+  const candidates = images?.length && !named ? { ...crew, agents: crew.agents.filter(a => a.provider === 'chatgpt') } : crew;
+  const { agent, why, notBefore } = named ? { agent: named } : pickAgent(candidates, me, kind, taken, { unlike, defer });
   if (!named) taken[agent.id] = (taken[agent.id] || 0) + 1;
   memory.refuseSecrets(task);
   const cwd = path.resolve(folder || process.cwd());
   if (!fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error(`${cwd} isn't a folder.`);
+  const references = delegations.referenceImages(images, agent.provider, cwd);
   const repo = git.root(cwd);
   if (kind === 'implement' && !repo) throw new Error(`${cwd} isn't in a git repository with a commit. Implement works on a copy of one.`);
   const settings = jobSettings(agent, kind, { model, effort });
   // An explorer's map is reused for the same question about the same commit of a clean checkout.
-  const cacheKey = kind === 'explorer' && !before.length && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
+  const cacheKey = kind === 'explorer' && !before.length && !references.length && repo && git.isClean(cwd) ? crypto.createHash('sha1').update([repo, git.run(cwd, 'rev-parse', 'HEAD'), cwd, task.trim()].join('\n')).digest('hex') : '';
   const strain = named && ['wait', 'paused'].includes(availabilityOf(named)?.verdicts?.[spec.hours]) && `${named.name} is short of room for it: ${availabilityOf(named).head}`;
-  const notes = [why && `Picked ${agent.name}: ${why}.`, notBefore && `It is queued and starts ${at(notBefore)}, when that limit resets.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', parallel && `It runs at the same time as other jobs to ${agent.name}, in a session of its own.`, kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
-  return { agent, spec, notes, before, fields: { to: agent.id, kind, task, folder: cwd, cacheKey, picked: why, notBefore: notBefore || 0, fresh, parallel, ...settings } };
+  const notes = [why && `Picked ${agent.name}: ${why}.`, notBefore && `It is queued and starts ${at(notBefore)}, when that limit resets.`, strain, spec.approval && 'It starts once the user approves it in Ultron.', !spec.write && 'This job and its follow-ups are read-only. To edit files, start an implement job and pass this job ID in after.', parallel && `It runs at the same time as other jobs to ${agent.name}, in a session of its own.`, kind === 'implement' && !git.isClean(cwd) && "It works from the last commit, so changes you haven't committed are not in its copy."].filter(Boolean);
+  return { agent, spec, notes, before, fields: { to: agent.id, kind, task, folder: cwd, images: references, cacheKey, picked: why, notBefore: notBefore || 0, fresh, parallel, awaitAsker: true, inferredFolder: !folder && !repo && !references.length, ...settings } };
 }
 
 const VERIFY_TASK = 'Review the changes the job before yours made, using the git diff you are given. Start your answer with "Verdict: OK" or "Verdict: Problems", then the reasons, with files and lines.';
@@ -262,14 +264,21 @@ async function delegationTool({ id, wait }) {
   return [...jobs, ...blockers().filter(b => !jobs.some(j => j.id === b.id))].map(r => describeJob(r, crew)).join('\n\n---\n\n');
 }
 
-function delegationReply({ id, text }) {
+function delegationReply({ id, text, images = [], implement, folder }) {
   const record = delegations.get(id);
   if (!record) throw new Error(`No delegation ${id}.`);
   if (!delegations.FINISHED.includes(record.state) || !record.sessionId) throw new Error(`${id} is ${record.state}; a follow-up can only go to a finished job that started.`);
   if (record.merged) throw new Error(`The changes of ${id} are already ${record.merged}. Start a new delegation.`);
   memory.refuseSecrets(text);
-  delegations.reply(id, text);
-  return `Sent. ${id} carries on in the same session; call delegation with wait: true for the answer.`;
+  const agent = images?.length && self().crew.agents.find(a => a.id === record.to);
+  if (implement) {
+    const next = delegations.implementPlan(id, { task: text, folder, images: delegations.referenceImages(images, agent?.provider, folder || record.askerFolder || record.folder) });
+    return `Started ${next.id}: Implement. Ask the user to approve it in Ultron. It resumes the same delegate chat after approval. Call delegation with id ${next.id} to check it.`;
+  }
+  delegations.reply(id, text, delegations.referenceImages(images, agent?.provider, record.folder));
+  const readOnly = record.kind === 'plan' && record.state === 'done' ? ' This was a read-only follow-up. If the user wants edits, use implement: true on the finished plan.'
+    : delegations.KINDS[record.kind].write ? '' : ` It remains read-only. To edit files, start an implement job with after: ["${id}"].`;
+  return `Sent. ${id} carries on in the same session; call delegation with wait: true for the answer.${readOnly}`;
 }
 
 function delegationAnswer({ id, text, ask_user: askUser }) {
@@ -404,11 +413,17 @@ function checkInbox() {
     : 'No new messages.';
 }
 
+const REFERENCE_IMAGES = {
+  type: 'array', maxItems: delegations.MAX_IMAGES, items: { type: 'string' },
+  description: 'Attach local PNG, JPEG, or WebP reference files to a ChatGPT delegate. Paths may be absolute or relative to the original job folder. Keep the files available until the job runs.',
+};
+
 const JOB_FIELDS = {
   to: text('Agent name from crew, only if the user asked for that account. Leave empty or "auto" and Ultron picks the account with the most room.'),
-  kind: { type: 'string', enum: Object.keys(delegations.KINDS), description: "explorer maps a folder or repo, review checks code or a change, plan plans work (all read-only). implement changes code on its own branch in a copy of the repo, after the user approves, and the user merges it. generate makes images and needs ChatGPT." },
+  kind: { type: 'string', enum: Object.keys(delegations.KINDS), description: "Use implement whenever the user wants the delegate to edit files. It edits a copy on its own branch after the user approves. The user merges it. explorer maps, review checks, and plan proposes steps. Those three stay read-only even on follow-up. generate makes images and needs ChatGPT." },
+  images: REFERENCE_IMAGES,
   task: text('The goal, what to hand back, and what is out of scope, with the files or change it is about. The other agent sees only this, not your conversation, so a vague line gets vague work.'),
-  folder: text('Folder to work in; defaults to yours'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
+  folder: text('Pass the absolute path to the project folder, especially for Implement jobs. The hub process may start outside your workspace.'), model: text('A model from crew; leave empty for the default'), effort: text('An effort level from crew; leave empty for the default'),
   after: { type: 'array', items: { type: 'string' }, description: 'Start only once all of these jobs are done, and be given their answers, and how to read any changes they have not merged: delegation ids, or in jobs the numbers (1, 2, 3) of ones listed earlier. A last job after several others combines their answers.' },
   defer: { type: 'boolean', description: 'If no account has room now, hold the job until the one that is back soonest has room, instead of refusing it. The job then starts by itself, so do not wait for it: tell the user when it will start.' },
   second_opinion: { type: 'boolean', description: 'Only for review: also give the same review to an account on another provider, then a last job combines the two, keeping what it can confirm. Counts as three jobs.' },
@@ -430,8 +445,12 @@ const TOOLS = [
     description: "Give a job, or up to four at once, to other accounts' agents, which run on their own plans. One job is enough for most things; use several (jobs) only for parts that are independent, each with its own scope, or to chain them with after. An account you delegate to keeps one session with you for all your jobs to it, whatever the kind: later jobs carry on there, one at a time, and only fresh: true or parallel: true, when the user asks for it, start another. Returns an id at once (a team id for several). Nothing reports back by itself: call delegation with wait: true until it finishes, then give the user the answer." },
   { name: 'delegation', run: delegationTool, inputSchema: object({ id: text('The id from delegate (a job or a team); leave empty to list yours'), wait: { type: 'boolean', description: `Wait up to ${WAIT_MS / 1000} seconds for it to finish` } }),
     description: 'Check a delegated job, or read its answer once done.' },
-  { name: 'delegation_reply', run: delegationReply, inputSchema: object({ id: text('A finished delegation'), text: text('The follow-up; only this is sent, the agent remembers the rest') }, ['id', 'text']),
-    description: 'Send a follow-up to a finished delegation. The same session carries on, so nothing is repeated.' },
+  { name: 'delegation_reply', run: delegationReply, inputSchema: object({
+    id: text('A finished delegation'), text: text('The follow-up'), images: REFERENCE_IMAGES,
+    implement: { type: 'boolean', description: 'Set true when the user says to proceed with a finished Plan or asks the delegate to make the planned edits. Ultron asks for approval, then resumes the same chat in a writable worktree.' },
+    folder: text('Absolute repository path for implement if it differs from the original plan or the plan has no repository folder'),
+  }, ['id', 'text']),
+    description: 'Continue a finished delegation in the same chat. When the user says to go ahead and make the changes from a Plan, send implement: true so Ultron asks for approval and continues with the plan and image context.' },
   { name: 'delegation_answer', run: delegationAnswer, inputSchema: object({ id: text('A delegation that asks you something'), text: text('Your answer'), ask_user: { type: 'boolean', description: 'Pass the question to the user instead of answering' } }, ['id']),
     description: 'Answer a question a delegated agent asked you, or pass it to the user when only they can decide.' },
   { name: 'delegation_control', run: delegationControl, inputSchema: object({ id: text('The delegation'), action: { type: 'string', enum: Object.keys(CONTROLS), description: 'pause holds it (its session is kept), resume carries on, stop ends it' } }, ['id', 'action']),
@@ -469,6 +488,7 @@ function instructions() {
     `Ultron Hub connects you to the other AI agents on this PC (${crew.agents.map(a => a.name).join(', ') || 'none yet'}).`,
     `This device's memory vault is ${memoryDir()}. Call context at the start, recall before work that may have history, and remember outcomes (kind: session) and decisions before you finish. Follow PROTOCOL.md in the vault.`,
     'Use the crew tool to see who else is here, and availability to see which account has usage room. Use delegate to give another account a job (explore, review, plan, implement or generate; leave `to` empty and Ultron picks the account with room, or name one if the user asked), or several at once with `jobs` (`after` chains them), and delegation to read the answer. Use send_message to pass work or notes on, and check_inbox when other agents are mentioned.',
+    'When the user asks you to proceed with a delegated plan, call delegation_reply with implement: true and the project folder. Tell the user to approve it in Ultron so the same delegate can continue in the same chat.',
   ].join('\n');
 }
 

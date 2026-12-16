@@ -56,6 +56,7 @@ test('limitsNote says why there is nothing to show', () => {
   assert.strictEqual(limitsNote('error', null), 'failed');
   assert.strictEqual(limitsNote('ok', { windows: [] }), 'failed');
   assert.strictEqual(limitsNote('ok', null), 'signin');
+  assert.strictEqual(limitsNote('ok', { windows: [], unmetered: true }), 'unmetered');
   assert.strictEqual(limitsNote('signed-out', null), 'signin');
 });
 
@@ -65,6 +66,8 @@ test('a failed check keeps the last good result', () => {
   assert.deepStrictEqual(merge(good, { state: 'cli-missing', plan: null, models: [], limits: null, checkedAt: 2 }), { ...good, state: 'cli-missing', checkedAt: 2 });
   assert.deepStrictEqual(merge(good, { ...good, limits: { windows: [] }, checkedAt: 3 }).limits, good.limits);
   assert.strictEqual(merge(good, { ...good, limits: null }).limits, null);
+  // A plan that dropped to one without windows must not keep the old meters.
+  assert.deepStrictEqual(merge(good, { ...good, limits: { windows: [], unmetered: true } }).limits, { windows: [], unmetered: true });
 });
 
 const claude = (id, fields = {}) => ({ id, provider: 'claude', dataDir: '', cliHome: '', ...fields });

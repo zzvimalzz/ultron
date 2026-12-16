@@ -17,7 +17,7 @@ export const state = {
 
 // Open-with targets depend on the account (a single-instance desktop app is locked for later accounts).
 export async function loadTargets(accounts = state.config.accounts) {
-  await Promise.all(accounts.map(async a => { state.targets[a.id] = await api.targets(a.id); }));
+  await Promise.allSettled(accounts.map(async a => { state.targets[a.id] = await api.targets(a.id); }));
 }
 
 // The live model list from an account's own CLI, with efforts. The Default entry has id ''.

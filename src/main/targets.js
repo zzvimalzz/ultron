@@ -9,13 +9,14 @@ const { CLIS, exists, which, cliEnv, modelArgs } = require('../hub/cli');
 const { HUB_DIR } = require('../hub/files');
 const { needsOwnHome } = require('./limits');
 
-// multiDesktop: Claude runs one window per --user-data-dir; ChatGPT is a single-instance MSIX.
+// multiDesktop: Claude runs one window per --user-data-dir; ChatGPT (MSIX) and OpenCode are single-instance.
 // A provider with no CLIS row is launch-only: it opens in the browser with no CLI home or plan badge (see .doc/notes/gemini.md and grok.md).
 const PROVIDERS = {
   claude: { label: 'Claude', web: 'https://claude.ai', download: 'https://claude.ai/download', defaultTarget: 'claude-desktop', cliTarget: 'claude-cli', multiDesktop: true },
-  chatgpt: { label: 'ChatGPT', web: 'https://chatgpt.com', download: 'https://chatgpt.com/download', defaultTarget: 'chatgpt-desktop', cliTarget: 'codex-cli', multiDesktop: false, color: 3 },
-  gemini: { label: 'Gemini', web: 'https://gemini.google.com', defaultTarget: 'web', multiDesktop: true, color: 7 },
-  grok: { label: 'Grok', web: 'https://grok.com', defaultTarget: 'web', multiDesktop: true, color: 8 },
+  chatgpt: { label: 'ChatGPT', web: 'https://chatgpt.com', download: 'https://chatgpt.com/download', defaultTarget: 'chatgpt-desktop', cliTarget: 'codex-cli', multiDesktop: false, color: 1 },
+  opencode: { label: 'OpenCode', web: 'https://opencode.ai', download: 'https://opencode.ai/download', defaultTarget: 'opencode-desktop', cliTarget: 'opencode-cli', multiDesktop: false, color: 0 },
+  gemini: { label: 'Gemini', web: 'https://gemini.google.com', defaultTarget: 'web', multiDesktop: true, color: 9 },
+  grok: { label: 'Grok', web: 'https://grok.com', defaultTarget: 'web', multiDesktop: true, color: 0 },
 };
 const isLaunchOnly = provider => !CLIS[provider];
 
@@ -24,6 +25,7 @@ const CLAUDE_EXES = [
   path.join(LOCAL, 'Microsoft', 'WindowsApps', 'claude-desktop.exe'),
   path.join(LOCAL, 'AnthropicClaude', 'claude.exe'),
 ];
+const OPENCODE_EXE = path.join(LOCAL, 'Programs', 'ai.opencode.desktop', 'OpenCode.exe');
 
 function splitArgs(s) {
   const out = [];
@@ -91,8 +93,19 @@ const TARGETS = [
   { id: 'codex-cli', label: 'Codex CLI', provider: 'chatgpt', cli: true, asksFolder: true,
     locate: () => which('codex'),
     open: (exe, a, ctx) => inTerminal('Codex', exe, [...modelArgs(a), ...(ctx.resume ? ['resume', ctx.resume] : []), ...promptArg(ctx.prompt)], cliEnv(a), ctx.cwd) },
+  { id: 'opencode-desktop', label: 'OpenCode Desktop', provider: 'opencode',
+    locate: () => (exists(OPENCODE_EXE) ? OPENCODE_EXE : null),
+    open: exe => detached(exe, []) },
+  // OpenCode has no model flag: the model goes in as inline config, which only a server of this window's own reads.
+  // An account with its own home needs one too (see `ownHomeArgs`).
+  { id: 'opencode-cli', label: 'OpenCode CLI', provider: 'opencode', cli: true, asksFolder: true,
+    locate: () => which('opencode'),
+    open: (exe, a, ctx) => inTerminal('OpenCode', exe,
+      [...(a.model || a.cliHome ? CLIS.opencode.ownHomeArgs : []), ...(ctx.resume ? ['--session', ctx.resume] : []), ...(ctx.prompt ? ['--prompt', ...promptArg(ctx.prompt)] : [])],
+      { ...cliEnv(a), ...(a.model ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: a.model }) } : {}) }, ctx.cwd) },
   // VS Code is single-instance, so an account with its own CLI home gets its own user-data folder and window.
-  { id: 'vscode', label: 'VS Code', cli: true,
+  // The VS Code extensions of Claude and Codex read their CLI's home; OpenCode's extension only drives its CLI.
+  { id: 'vscode', label: 'VS Code', cli: true, providers: ['claude', 'chatgpt'],
     locate: vscodeExe,
     open: (exe, a, ctx) => detached(exe, [...(a.cliHome ? ['--user-data-dir', path.join(HUB_DIR, 'vscode', a.id)] : []), ...(ctx.cwd ? [ctx.cwd] : [])], { env: cliEnv(a) }) },
   { id: 'web', label: 'Web browser',
@@ -111,14 +124,15 @@ function lockedReason(account, accounts, target) {
 }
 
 function availableTargets(account, accounts) {
-  return TARGETS.filter(t => !t.provider || t.provider === account.provider)
-    .filter(t => !(t.cli && isLaunchOnly(account.provider)))
+  if (!Object.hasOwn(PROVIDERS, account.provider)) return [];
+  return TARGETS.filter(t => (!t.provider || t.provider === account.provider) && (!t.providers || t.providers.includes(account.provider)))
     .filter(t => t.locate())
     .map(t => ({ id: t.id, label: t.label, cli: Boolean(t.cli), asksFolder: Boolean(t.asksFolder), locked: lockedReason(account, accounts, t) }));
 }
 
 // `ctx` is { cwd, resume, prompt }: the folder to start in, the session to continue and the CLI's opening message.
 async function openAccount(account, targetId, accounts, ctx = {}) {
+  if (!Object.hasOwn(PROVIDERS, account.provider)) throw new Error('This account requires a newer version of Ultron');
   const target = targetById(targetId) || targetById(PROVIDERS[account.provider].defaultTarget);
   const located = target.locate();
   if (!located) throw new Error(`${target.label} isn't installed`);
@@ -151,7 +165,7 @@ async function signIn(account, part, accounts) {
   const cli = CLIS[account.provider];
   const exe = which(cli.command);
   if (!exe) throw new Error(`${PROVIDERS[account.provider].label} CLI isn't installed`);
-  await inTerminal(`Sign in: ${account.name}`, exe, cli.login, cliEnv(account));
+  await inTerminal(`Sign in: ${account.name}`, exe, [...cli.login, ...(account.cliHome ? cli.ownHomeArgs || [] : [])], cliEnv(account));
   return null;
 }
 

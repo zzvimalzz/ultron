@@ -4,7 +4,7 @@
 
 # Ultron
 
-**A live map, launcher and usage dashboard for your Claude and ChatGPT desktop accounts.**
+**A live map, launcher and usage dashboard for your Claude, ChatGPT and OpenCode accounts.**
 
 **[ultron.swymble.com](https://ultron.swymble.com)**
 
@@ -44,7 +44,7 @@ I built Ultron for my own PC, to keep track of several Claude and ChatGPT accoun
 
 ### Accounts
 
-Several Claude and ChatGPT accounts side by side. Each card shows the plan, how much of the 5-hour and weekly limits is spent, and an **Update** tag when the CLI or the desktop app is out of date (click it to update).
+Several Claude, ChatGPT and OpenCode accounts side by side. OpenCode accounts can be opened and show their plan and Go limits; their sessions aren't counted or given work yet. Each card shows the plan, how much of the 5-hour and weekly limits is spent, and an **Update** tag when the CLI or the desktop app is out of date (click it to update).
 
 <p align="center">
   <img src="docs/screenshots/accounts.png" alt="The Accounts page in the dark theme" width="49%">
@@ -76,13 +76,15 @@ Usage comes from the sessions stored on this PC. Chat in the apps isn't stored l
 
 ### Delegation
 
-An agent can hand a job to another account through the hub. A job runs in that account's own CLI, on its own plan. It can start up to four at once as a team, and a job can wait for the answers of others, so plan → review runs on its own. An implement job's tests run on its copy and failing ones go back to the delegate, and it can also be checked by a review from another provider before you merge. With no account named, Ultron picks the one with room whose jobs of that kind have gone best. Each answer comes with a one-line summary, how sure the delegate is and what it could not check, and a request can carry a token budget that stops it when passed. A job can wait for the next limit reset instead of being refused, and a review can get a second opinion from another provider. **Implement** jobs ask first and work in a separate copy of the repository on their own branch, so you decide what gets merged. An account keeps one session for everything one chat hands it, whatever the kind of job, and only runs jobs side by side, each in a session of its own, when you ask. The page shows who asked whom, the model, the tokens, and everything that was said, one job at a time or as one scrolling conversation of all the jobs of a chat. Jobs can be paused, stopped or answered from here.
+An agent can hand a job to another account through the hub. A job runs in that account's own CLI, on its own plan. It can start up to four at once as a team, and a job can wait for the answers of others, so plan → review runs on its own. An implement job's tests run on its copy and failing ones go back to the delegate, and it can also be checked by a review from another provider before you merge. With no account named, Ultron picks the one with room whose jobs of that kind have gone best. Each answer comes with a one-line summary, how sure the delegate is and what it could not check, and a request can carry a token budget that stops it when passed. A job can wait for the next limit reset instead of being refused, and a review can get a second opinion from another provider. **Implement** jobs ask first and work in a separate copy of the repository on their own branch, so you decide what gets merged. An account keeps one session for everything one chat hands it, whatever the kind of job, and only runs jobs side by side, each in a session of its own, when you ask. The page shows who asked whom, the model, the tokens, and everything that was said. Jobs that share a delegate session, such as a plan, its implementation and its review, are one card and one chronological conversation, each message labelled with its job; separate sessions stay separate. Jobs can be paused, stopped or answered from here. A running job carries on if you close Ultron, and shows up again when you reopen it.
+
+To apply a finished plan, choose **Implement this plan** in Ultron or tell the asking agent to go ahead with the changes. The agent can call `delegation_reply` with `implement: true`. After you approve, the delegate resumes the same chat with its plan and references while editing a separate worktree. For ChatGPT delegates, `delegate` and `delegation_reply` accept up to four local PNG, JPEG, or WebP file paths in `images`. Save any chat-only image to a file first and keep it available until the delegate runs.
 
 <p align="center">
   <img src="docs/screenshots/delegation.png" alt="The Delegation page: a job waiting for permission, running jobs and finished ones" width="49%">
   <img src="docs/screenshots/delegation-job.png" alt="A finished review job and its conversation" width="49%">
   <img src="docs/screenshots/delegation-team.png" alt="A team's page: a timeline row for each job, a dashed bar for the one running in parallel" width="49%">
-  <img src="docs/screenshots/delegation-conversation.png" alt="The whole conversation: every job of one chat in a single scrolling, paginated page" width="49%">
+  <img src="docs/screenshots/delegation-conversation.png" alt="One conversation: a plan, its implementation and its review in a single chat, with both accounts, the time, the tokens and the folder" width="49%">
 </p>
 
 ### Memory and health
@@ -96,7 +98,7 @@ Facts about you wait under **To confirm** until you review them. Skills (the bui
 
 ## Install
 
-You need Windows and at least one of the [Claude](https://claude.ai/download) or [ChatGPT](https://chatgpt.com/download) desktop apps. Claude Code and Codex are optional, but plans, usage and the live map come from them.
+You need Windows and at least one of the [Claude](https://claude.ai/download), [ChatGPT](https://chatgpt.com/download) or [OpenCode](https://opencode.ai/download) desktop apps. The Claude Code, Codex and OpenCode CLIs are optional, but plans, usage and the live map come from them.
 
 1. Download `Ultron-Setup-<version>.exe` from [ultron.swymble.com](https://ultron.swymble.com) or [Releases](../../releases/latest).
 2. Run it. If Windows shows "Windows protected your PC", choose **More info → Run anyway**.
@@ -111,11 +113,13 @@ npm install
 npm start
 ```
 
+After that, double-clicking `Start Ultron.bat` does the same, closing any Ultron that is running first.
+
 ## Privacy
 
 Everything stays on your PC unless you turn on device sharing, which uses a server you set up.
 
-- Usage is read from `~/.claude/projects`, `~/.codex/sessions` and each account's CLI folder. Plans and limits come from the account's own CLI, with no model call.
+- Usage is read from `~/.claude/projects`, `~/.codex/sessions` and each account's CLI folder. Plans and limits come from the account's own CLI, with no model call. Of OpenCode's database, only the time of the last sign-in is read.
 - Usage history keeps token counts, models, times and folder names, never conversation text.
 - The memory vault is plain Markdown in a folder you choose. Secret-looking notes are refused.
 - The activity log in `~/.ultron/logs` records what ran and how long it took, never message or note text.
@@ -138,4 +142,4 @@ Ultron is a [Swymble](https://swymble.com) project.
 
 Ultron is released under the [MIT License](LICENSE): do what you like with it, but it comes with no warranty.
 
-Ultron is an independent project. It isn't affiliated with, endorsed by or sponsored by Anthropic or OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners.
+Ultron is an independent project. It isn't affiliated with, endorsed by or sponsored by Anthropic, OpenAI, OpenCode or xAI. Claude, Claude Code, ChatGPT, Codex, OpenCode and Grok are trademarks of their respective owners.

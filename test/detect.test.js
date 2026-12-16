@@ -8,7 +8,7 @@ const path = require('path');
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-detect-'));
 Object.assign(process.env, { HOME: TEMP, USERPROFILE: TEMP, LOCALAPPDATA: path.join(TEMP, 'Local'), APPDATA: path.join(TEMP, 'Roaming') });
 
-const { parseClaudeInit, parseClaudeUsage, parseCodexReplies, tierOf } = require('../src/hub/cli');
+const { parseClaudeInit, parseClaudeUsage, parseCodexReplies, parseOpencodeLimits, parseOpencodeModels, tierOf } = require('../src/hub/cli');
 const { effectiveTier, eligible } = require('../src/main/crew');
 const { healAccount, merge } = require('../src/main/detect');
 
@@ -73,9 +73,10 @@ test('a detected plan wins over the user\'s answer, which only fills in while de
   assert.strictEqual(effectiveTier({ provider: 'chatgpt', planAnswer: 'business' }, 'unknown'), 'team');
   assert.strictEqual(effectiveTier({ provider: 'claude', planAnswer: null }, 'unknown'), 'unknown');
   assert.strictEqual(eligible(answered, 'unknown'), true);
-  assert.strictEqual(eligible({}, 'team'), true);
-  assert.strictEqual(eligible({}, 'free'), false);
-  assert.strictEqual(eligible({}, 'unknown'), false);
+  assert.strictEqual(eligible({ provider: 'claude' }, 'team'), true);
+  assert.strictEqual(eligible({ provider: 'claude' }, 'free'), false);
+  assert.strictEqual(eligible({ provider: 'claude' }, 'unknown'), false);
+  assert.strictEqual(eligible({ provider: 'opencode' }, 'paid'), false, 'OpenCode takes no work yet');
 });
 
 const models = [
@@ -117,4 +118,20 @@ test('the newest CLI version is read from the update channel set in its settings
   assert.strictEqual(releaseTag(cli), 'stable');
   assert.strictEqual(releaseTag({ defaultHome: cli.defaultHome }), 'latest');
   fs.rmSync(cli.defaultHome, { recursive: true });
+});
+
+test('OpenCode reports its plan by what its limits answer holds', () => {
+  const window = (percent, resetsAt) => ({ percent, limited: false, resetsAt });
+  const go = parseOpencodeLimits({ workspace: {}, go: { rolling: window(12, 5000), weekly: window(40, 9000), monthly: window(3, null) }, budgets: [] });
+  assert.deepStrictEqual([go.plan, go.tier, go.limits.unmetered], ['Go', 'paid', false]);
+  assert.deepStrictEqual(go.limits.windows, [{ minutes: 300, percent: 12, resetsAt: 5000 }, { minutes: 10080, percent: 40, resetsAt: 9000 }, { minutes: 43200, percent: 3, resetsAt: 0 }]);
+  assert.deepStrictEqual(parseOpencodeLimits({ workspace: {}, budgets: [] }), { plan: 'Free', tier: 'free', limits: { windows: [], unmetered: true } });
+  assert.strictEqual(parseOpencodeLimits({ workspace: {}, budgets: [{}] }).plan, 'Console');
+  assert.deepStrictEqual(parseOpencodeLimits(null), { plan: null, tier: 'unknown', limits: { windows: [], unmetered: true } });
+});
+
+test('OpenCode models are its provider/model lines, after a Default entry', () => {
+  const models = parseOpencodeModels('opencode/big-pickle\r\nanthropic/claude-x.1\nwarning: not a model\n\n');
+  assert.deepStrictEqual(models.map(m => [m.id, m.label, m.description]), [['', 'Default', ''], ['opencode/big-pickle', 'big-pickle', 'opencode'], ['anthropic/claude-x.1', 'claude-x.1', 'anthropic']]);
+  assert.throws(() => parseOpencodeModels(''), /No models/);
 });

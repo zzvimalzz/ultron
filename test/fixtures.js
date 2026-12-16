@@ -75,25 +75,40 @@ function writeFixtureHome(home, { days = 30, now = Date.now(), seed = 7, project
   return home;
 }
 
-// Three finished jobs of one asking chat to one account: a plan with a question, an implementation after it, and a parallel one.
-function writeDelegationFixture(home, { from, to, now = Date.now() }) {
+// Finished jobs of one asking chat to one account: a plan with a question, its implementation (still to merge) and a review in
+// one delegate session, and a parallel job in another. The transcripts of the asker and of both delegate sessions give tokens.
+function writeDelegationFixture(home, { from, to, folder = path.join(home, 'work', 'shop'), now = Date.now() }) {
   const dir = path.join(home, '.ultron', 'delegations');
   fs.mkdirSync(dir, { recursive: true });
   const at = minutes => now - (30 - minutes) * 60000;
+  const transcripts = path.join(home, '.claude', 'projects', 'delegation');
+  fs.mkdirSync(transcripts, { recursive: true });
+  const replies = { asker: [3, 8, 11], 'session-main': [3, 8, 11], 'session-side': [9, 10] };
+  for (const [sessionId, minutes] of Object.entries(replies)) {
+    const turns = minutes.flatMap(minute => claudeTurn({ sessionId, cwd: folder, t: at(minute), model: 'claude-opus-5-5', id: `${sessionId}-${minute}` }));
+    fs.writeFileSync(path.join(transcripts, `${sessionId}.jsonl`), jsonl(turns));
+  }
   const job = (id, kind, title, start, end, extra, thread) => fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({
-    id, createdAt: at(start), startedAt: at(start), endedAt: at(end), from: { agent: from, session: 'asker' }, to, kind, title, folder: path.join(home, 'work', 'shop'),
+    id, createdAt: at(start), startedAt: at(start), endedAt: at(end), runs: [[at(start), at(end)]], from: { agent: from, session: 'asker' }, to, kind, title, folder,
     model: '', effort: '', cacheKey: '', picked: '', group: '', seat: 0, after: [], budget: 0, notBefore: 0, fresh: false, parallel: false, state: 'done',
     askerSession: 'asker', error: '', result: 'Done.', resultFile: '', question: null, told: true, stop: false, hold: false, approval: null, notified: true,
     thread: thread.map(([minute, who, type, text]) => ({ t: at(minute), from: who, type, text })), ...extra,
   }));
-  job('d-plan', 'plan', 'Plan the shop pages', 0, 6, { sessionId: 'session-main' }, [
+  job('d-100001', 'plan', 'Plan the shop pages', 0, 6, { sessionId: 'session-main' }, [
     [0, 'caller', 'brief', 'Plan the shop pages'], [1, 'delegate', 'question', 'Which colours?'], [2, 'user', 'answer', 'Cream and brown'], [6, 'delegate', 'result', 'Three pages, in this order.'],
   ]);
-  job('d-build', 'review', 'Review the plan against the brief', 7, 12, { sessionId: 'session-main', after: ['d-plan'] }, [
-    [7, 'caller', 'brief', 'Review the plan against the brief'], [12, 'delegate', 'result', 'Verdict: OK'],
+  job('d-100002', 'implement', 'Build the shop pages', 7, 9, {
+    sessionId: 'session-main', after: ['d-100001'], continues: 'd-100001', worktree: folder, commit: 'fixture', branch: 'ultron/fixture', target: 'main',
+  }, [
+    [7, 'caller', 'brief', 'Build the shop pages'], [9, 'delegate', 'result', 'Built three pages.'],
   ]);
-  job('d-images', 'explorer', 'Find the opening hours', 8, 11, { sessionId: 'session-side', parallel: true }, [
-    [8, 'caller', 'brief', 'Find the opening hours'], [11, 'delegate', 'result', 'In the footer.'],
+  job('d-100003', 'review', 'Review the pages against the plan', 10, 12, { sessionId: 'session-main', after: ['d-100002'] }, [
+    [10, 'caller', 'brief', 'Review the pages against the plan'], [12, 'delegate', 'result', 'Verdict: OK'],
+  ]);
+  // Long enough to need a second page of conversation.
+  const checks = Array.from({ length: 30 }, (_, i) => [9 + i / 30, 'delegate', 'result', `Checked page ${i + 1}.`]);
+  job('d-100004', 'plan', 'Plan the opening hours', 8, 11, { sessionId: 'session-side', parallel: true }, [
+    [8, 'caller', 'brief', 'Plan the opening hours'], ...checks, [11, 'delegate', 'result', 'In the footer.'],
   ]);
 }
 

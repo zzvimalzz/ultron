@@ -1,92 +1,56 @@
-// Pixel mascots. Claude, Gemini and Grok sit on a 16 x 13 grid with the body on rows 3-11 so hats have room above it;
-// the ChatGPT robot is taller (16 x 22). Rects are [x, y, width, height, fill?].
-// Parts are separate groups (whole figure, legs, torso, arms, eyes) so CSS can move them on their own.
+// Mascots. Claude is pixel art on a 16 x 13 grid with the body on rows 3-11 so hats have room above it. Rects are
+// [x, y, width, height, fill?]. Parts are separate groups (whole figure, legs, torso, arms, eyes) so CSS can move them on their own.
+// The others are smooth vectors (drawn.js).
+import { DRAWN, expressions, group } from './drawn.js';
 
 export const COLORS = [
   { name: 'Blue', hex: '#3987e5' }, { name: 'Clay', hex: '#d97757' }, { name: 'Aqua', hex: '#1baf7a' },
   { name: 'Amber', hex: '#eda100' }, { name: 'Pink', hex: '#e87ba4' }, { name: 'Green', hex: '#2fa84f' },
   { name: 'Violet', hex: '#7c6ce6' }, { name: 'Red', hex: '#e34948' },
+  { name: 'Periwinkle', hex: '#a4b4ff' }, { name: 'Teal', hex: '#08858e' }, { name: 'Plum', hex: '#834266' },
+  { name: 'Lime', hex: '#a3bf43' }, { name: 'Slate', hex: '#59758a' }, { name: 'Copper', hex: '#ad7044' },
+  { name: 'Indigo', hex: '#474cae' }, { name: 'Coral', hex: '#ff7566' }, { name: 'Mint', hex: '#79d8b4' },
+  { name: 'Sky', hex: '#5cc4ed' }, { name: 'Gold', hex: '#d5bd53' }, { name: 'Fuchsia', hex: '#c74cad' },
+  { name: 'Olive', hex: '#747f32' }, { name: 'Burgundy', hex: '#a23d4d' }, { name: 'Sand', hex: '#cbb391' },
+  { name: 'Lavender', hex: '#caa0e5' },
 ];
-export const colorHex = slot => (COLORS[(slot || 1) - 1] || COLORS[0]).hex;
+// Slot 0: the text colour, so black in the light theme and white in the dark one.
+export const MONO = { name: 'Black and white', hex: 'var(--text)' };
+export const colorHex = slot => (slot === 0 ? MONO : COLORS[(slot || 1) - 1] || COLORS[0]).hex;
 
+export const SHARED_ACCESSORIES = [
+  { id: 'none', label: 'None' }, { id: 'sprout', label: 'Sprout' }, { id: 'antenna', label: 'Antenna' },
+  { id: 'beanie', label: 'Beanie' }, { id: 'bow', label: 'Bow' }, { id: 'halo', label: 'Halo' },
+  { id: 'sailor', label: 'Sailor cap' },
+];
 export const ACCESSORIES = [
-  { id: 'none', label: 'None' }, { id: 'shades', label: 'Shades' }, { id: 'crown', label: 'Crown' },
-  { id: 'party', label: 'Party hat' }, { id: 'headphones', label: 'Headphones' }, { id: 'beanie', label: 'Beanie' },
-  { id: 'halo', label: 'Halo' }, { id: 'visor', label: 'Visor' },
+  ...SHARED_ACCESSORIES, { id: 'shades', label: 'Shades' }, { id: 'crown', label: 'Crown' },
+  { id: 'party', label: 'Party hat' }, { id: 'headphones', label: 'Headphones' }, { id: 'visor', label: 'Visor' },
 ];
 export const EYES = [
   { id: 'normal', label: 'Classic' }, { id: 'happy', label: 'Happy' }, { id: 'wink', label: 'Wink' }, { id: 'sleepy', label: 'Sleepy' },
+  { id: 'curious', label: 'Curious' },
 ];
 
 const INK = '#1b1a18';
 const GOLD = '#f2c14e';
 const GOLD_DARK = '#c9962a';
-const GLOW = '#7df3ee';
 
 // Each leg and arm is its own group so it can swing from its joint. `ground` is where legs are cut off when they stretch.
-const BODIES = {
-  claude: {
-    size: [16, 13], ground: 12,
-    body: [[3, 4, 10, 6]], shade: [[3, 9, 10, 1]],
-    arms: [[[1, 6, 2, 2]], [[13, 6, 2, 2]]],
-    legs: [[[4, 10, 1, 2]], [[6, 10, 1, 2]], [[9, 10, 1, 2]], [[11, 10, 1, 2]]],
-  },
-  gemini: {
-    size: [16, 13], ground: 12,
-    body: [[7, 3, 2, 1], [6, 4, 4, 1], [5, 5, 6, 1], [2, 6, 12, 2], [5, 8, 6, 1], [6, 9, 4, 1], [7, 10, 2, 1]], shade: [[5, 8, 6, 1], [6, 9, 4, 1]],
-    legs: [[[6, 11, 1, 1]], [[9, 11, 1, 1]]],
-  },
-  grok: {
-    size: [16, 13], ground: 12,
-    body: [[5, 3, 6, 1], [3, 4, 10, 1], [2, 5, 12, 4], [3, 9, 10, 1], [5, 10, 6, 1]], shade: [[3, 9, 10, 1], [5, 10, 6, 1]],
-    legs: [[[5, 11, 2, 1]], [[9, 11, 2, 1]]],
-    spark: [[12, 0, 2, 1], [11, 1, 2, 1], [10, 2, 2, 1]],
-  },
-};
-
-// The ChatGPT robot: a cloud head with a screen for a face, a small body and stubby legs. L light, B base, S shade, D dark, K screen.
-const ROBOT = {
-  size: [16, 22], ground: 22, fit: 0.72, hatDy: 1,
-  head: { top: 4, rows: [
-    '...LLBBBBBBBS...',
-    '..LLBBBBBBBBBS..',
-    '.LLBBBBBBBBBBBS.',
-    'LLBBBBBBBBBBBBBS',
-    'LBBKKKKKKKKKKBBS',
-    'LBKKKKKKKKKKKKBS',
-    'BBKKKKKKKKKKKKBS',
-    'BBKKKKKKKKKKKKBS',
-    'BBBKKKKKKKKKKBSS',
-    '.BBBBBBBBBBBBSS.',
-    '..SSBBBBBBSSSD..',
-  ] },
-  torso: { top: 15, rows: [
-    '....LBBBBBBS....',
-    '....BBBBBBBS....',
-    '....BBBBBBBS....',
-    '....BBBBBBSS....',
-    '....SBBBBSSD....',
-  ] },
-  chest: [[5, 16, 1, 1], [6, 17, 1, 1], [5, 18, 1, 1], [8, 18, 2, 1]],
-  arms: [[[2, 16, 2, 2, 'B'], [2, 18, 2, 1, 'S']], [[12, 16, 2, 2, 'B'], [12, 18, 2, 1, 'S']]],
-  legs: [[[5, 20, 2, 1, 'S'], [4, 21, 3, 1, 'D']], [[9, 20, 2, 1, 'S'], [8, 21, 3, 1, 'D']]],
-};
-
-// The robot's eyes are what its screen shows; the classic look is a terminal prompt.
-const CURSOR = [[8, 11, 3, 1]];
-const SCREEN_EYES = {
-  normal: [[4, 9, 1, 1], [5, 10, 1, 1], [4, 11, 1, 1]],
-  happy: [[4, 10, 1, 1], [5, 9, 1, 1], [6, 10, 1, 1], [9, 10, 1, 1], [10, 9, 1, 1], [11, 10, 1, 1]],
-  wink: [[4, 10, 3, 1], [9, 10, 1, 1], [10, 9, 1, 1], [11, 10, 1, 1]],
-  sleepy: [[4, 10, 3, 1], [9, 10, 3, 1]],
+const CLAUDE = {
+  size: [16, 13], ground: 12,
+  body: [[3, 4, 10, 6]], shade: [[3, 9, 10, 1]],
+  arms: [[[1, 6, 2, 2]], [[13, 6, 2, 2]]],
+  legs: [[[4, 10, 1, 2]], [[6, 10, 1, 2]], [[9, 10, 1, 2]], [[11, 10, 1, 2]]],
 };
 
 const EYE_SHAPES = {
   normal: x => [[x, 5, 1, 2]],
   happy: x => [[x - 1, 6, 1, 1], [x, 5, 1, 1], [x + 1, 6, 1, 1]],
   line: x => [[x - 1, 6, 3, 1]],
+  wide: x => [[x, 5, 1, 3]],
 };
-const EYE_STYLES = { normal: ['normal', 'normal'], happy: ['happy', 'happy'], wink: ['normal', 'line'], sleepy: ['line', 'line'] };
+const EYE_STYLES = { normal: ['normal', 'normal'], happy: ['happy', 'happy'], wink: ['normal', 'line'], sleepy: ['line', 'line'], curious: ['wide', 'normal'] };
 
 const ACCESSORY_RECTS = {
   shades: [[4, 5, 3, 2, INK], [9, 5, 3, 2, INK], [7, 5, 2, 1, INK], [4, 5, 1, 1, '#6d6c66'], [9, 5, 1, 1, '#6d6c66']],
@@ -96,81 +60,57 @@ const ACCESSORY_RECTS = {
   headphones: [[4, 2, 8, 1, '#3a3936'], [3, 3, 1, 1, '#3a3936'], [12, 3, 1, 1, '#3a3936'], [2, 4, 2, 2, '#2a2927'], [12, 4, 2, 2, '#2a2927'], [2, 4, 1, 2, '#e5484d'], [13, 4, 1, 2, '#e5484d']],
   beanie: [[3, 3, 10, 1, '#1f5aa8'], [4, 2, 8, 1, '#2a78d6'], [5, 1, 6, 1, '#2a78d6'], [7, 0, 2, 1, '#f0efec']],
   halo: [[5, 1, 6, 1, GOLD], [4, 2, 1, 1, GOLD_DARK], [11, 2, 1, 1, GOLD_DARK]],
-};
-// The robot's face is on its screen and its ears are at the sides of a wider head, so these three are drawn for it.
-ROBOT.accessories = {
-  shades: [[3, 9, 10, 1, '#e8e7e2'], [3, 10, 4, 1, '#55544f'], [9, 10, 4, 1, '#55544f'], [7, 10, 2, 1, '#e8e7e2']],
-  visor: [[3, 10, 10, 1, '#ff4d4d'], [5, 11, 6, 1, '#b3261e']],
-  headphones: [[4, 3, 8, 1, '#3a3936'], [2, 4, 2, 1, '#3a3936'], [12, 4, 2, 1, '#3a3936'], [1, 5, 1, 1, '#3a3936'], [14, 5, 1, 1, '#3a3936'], [0, 6, 1, 1, '#3a3936'], [15, 6, 1, 1, '#3a3936'],
-    [0, 7, 2, 4, '#2a2927'], [14, 7, 2, 4, '#2a2927'], [0, 8, 1, 2, '#e5484d'], [15, 8, 1, 2, '#e5484d']],
+  sprout: [[7.5, .9, 1, 2.9, '#4b9860'], [5.25, .35, 2.4, 1.15, '#6bbb74'], [8.3, 0, 2.15, 1.45, '#9bdb79']],
+  antenna: [[7.55, .55, .9, 3.2, '#445476'], [6.8, 0, 2.4, 1.25, '#5fe8ff'], [7.15, .12, .65, .4, '#efffff']],
+  bow: [[4.8, 1.6, 2.4, 2.3, '#a7447b'], [8.8, 1.6, 2.4, 2.3, '#a7447b'], [7.1, 2.08, 1.8, 1.25, '#f89cc0']],
+  sailor: [[5.25, 1.45, 5.5, 1.55, '#ffefd3'], [4.4, 2.8, 7.2, 1.15, '#4e76ba'], [7.65, 1.65, .7, .75, '#de8465']],
 };
 const FACE_ACCESSORIES = new Set(['shades', 'visor']);
 
 const channels = hex => { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
-const mix = (hex, target, amount) => `rgb(${channels(hex).map(c => Math.round(c + (target - c) * amount)).join(',')})`;
-const darken = (hex, amount) => mix(hex, 0, amount);
-const lighten = (hex, amount) => mix(hex, 255, amount);
-
-const rects = (list, fill) => list.map(([x, y, w, h, f]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f || fill}"/>`).join('');
-const group = (cls, content) => `<g class="${cls}">${content}</g>`;
-
-// Rows of letters to rects, one per run of the same letter; `top` is the y of the first row.
-function paint(rows, top, colors) {
-  return rows.flatMap((row, y) => [...row.matchAll(/([A-Z])\1*/g)].map(m => `<rect x="${m.index}" y="${top + y}" width="${m[0].length}" height="1" fill="${colors[m[1]]}"/>`)).join('');
-}
-
-function accessoryRects(shape, name) {
-  const own = shape.accessories?.[name];
-  if (own) return own;
-  const list = ACCESSORY_RECTS[name] || [];
-  const dy = shape.hatDy && !FACE_ACCESSORIES.has(name) ? shape.hatDy : 0;
-  return dy ? list.map(([x, y, w, h, f]) => [x, y + dy, w, h, f]) : list;
-}
+const darken = (hex, amount) => `rgb(${channels(hex).map(c => Math.round(c * (1 - amount))).join(',')})`;
+const rects = (list, fill, radius = 0) => list.map(([x, y, w, h, f]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${radius}" fill="${f || fill}"/>`).join('');
 
 const legsGroup = (legs, fill) => group('m-legs', legs.map(leg => group('m-leg', rects(leg, fill))).join(''));
 
-function robotSVG(hex, { accessory, clothes, eyes }) {
-  const colors = { L: lighten(hex, 0.25), B: hex, S: darken(hex, 0.2), D: darken(hex, 0.38), K: darken(hex, 0.82) };
-  const hidesEyes = FACE_ACCESSORIES.has(accessory);
-  const screen = hidesEyes ? '' : rects(SCREEN_EYES[eyes] || SCREEN_EYES.normal, GLOW) + (eyes === 'normal' ? group('m-cursor', rects(CURSOR, GLOW)) : '');
-  const colored = list => list.map(([x, y, w, h, key]) => [x, y, w, h, colors[key]]);
-  return group('m-all',
-    legsGroup(ROBOT.legs.map(colored), '')
-    + group('m-torso', paint(ROBOT.torso.rows, ROBOT.torso.top, colors) + group('m-chest', rects(ROBOT.chest, GLOW))
-      + ROBOT.arms.map((arm, i) => group(`m-arm ${i ? 'm-arm-r' : 'm-arm-l'}`, rects(colored(arm), ''))).join(''))
-    + group('m-head', paint(ROBOT.head.rows, ROBOT.head.top, colors) + group('m-eyes', group('m-blink', screen))
-      + rects(clothes, '')));
-}
-
 function figureSVG(shape, hex, { accessory, clothes, eyes }) {
   const hidesEyes = FACE_ACCESSORIES.has(accessory);
-  const eyeRects = hidesEyes ? '' : EYE_STYLES[eyes].map((style, i) => rects(EYE_SHAPES[style](i ? 10 : 5), INK)).join('');
+  const eyesOf = style => EYE_STYLES[style].map((eye, i) => rects(EYE_SHAPES[eye](i ? 10 : 5), INK)).join('');
+  const face = hidesEyes ? '' : expressions(group('m-blink', eyesOf(Object.hasOwn(EYE_STYLES, eyes) ? eyes : 'normal')),
+    eyesOf('happy'), eyesOf('sleepy'));
   const arms = (shape.arms || []).map((arm, i) => group(`m-arm ${i ? 'm-arm-r' : 'm-arm-l'}`, rects(arm, hex))).join('');
-  return group('m-all', legsGroup(shape.legs, darken(hex, 0.22))
-    + group('m-torso', rects(shape.body, hex) + rects(shape.shade, darken(hex, 0.22)) + arms
-      + group('m-eyes', group('m-blink', eyeRects)) + rects(clothes, '')))
-    + (shape.spark ? group('m-spark', rects(shape.spark, GOLD)) : '');
+  const eyewear = hidesEyes ? rects(clothes.slice(0, -2), '')
+    + group('m-lens-light', rects(clothes.slice(-2), '')) : '';
+  return group('m-all', legsGroup(shape.legs, darken(hex, .22))
+    + group('m-torso', rects(shape.body, hex) + rects(shape.shade, darken(hex, .22)) + arms
+      + group('m-eyes', face) + eyewear + (hidesEyes ? '' : group('m-accessory', rects(clothes, '')))));
 }
 
 export function mascotSVG({ provider = 'claude', color = 1, hex = colorHex(color), mascot = {} }, size = 64, { centered = false } = {}) {
+  const drawn = Object.hasOwn(DRAWN, provider) ? DRAWN[provider] : undefined;
   const { accessory = 'none', eyes = 'normal' } = mascot;
-  const shape = provider === 'chatgpt' ? ROBOT : BODIES[provider] || BODIES.claude;
-  const [w, h] = shape.size;
+  const shape = drawn || CLAUDE;
+  const [w, bottom] = shape.size;
   const fit = shape.fit || 1;
   const width = Math.round(size * fit);
-  const height = Math.round(width * h / w);
-  const kind = shape === ROBOT ? 'chatgpt' : BODIES[provider] ? provider : 'claude';
-  const clothes = accessoryRects(shape, accessory);
-  const appearance = { accessory, clothes, eyes };
-  const inner = shape === ROBOT ? robotSVG(hex, appearance) : figureSVG(shape, hex, appearance);
+  const kind = drawn ? provider : 'claude';
+  const allowed = drawn ? SHARED_ACCESSORIES : ACCESSORIES;
+  const clothes = allowed.some(option => option.id === accessory) ? ACCESSORY_RECTS[accessory] || [] : [];
+  const bodyTop = shape.top ?? shape.body[0][1];
+  const hatScale = drawn ? .78 : 1;
+  const hatAnchor = drawn ? bodyTop - 3.8 * hatScale : 0;
+  const top = Math.min(bodyTop, ...clothes.map(rect => hatAnchor + rect[1] * hatScale));
+  const frameTop = Math.min(0, Math.floor(top - .6));
+  const height = Math.round(width * (bottom - frameTop) / w);
+  const hat = clothes.length ? `<g transform="translate(${8 * (1 - hatScale)} ${hatAnchor}) scale(${hatScale})">${group('m-accessory', rects(clothes, '', .32))}</g>` : '';
+  const inner = drawn ? drawn.draw(hex, hat) : figureSVG(shape, hex, { accessory, clothes, eyes });
   let position = '';
   if (centered) {
-    const top = Math.min(shape.head?.top ?? shape.body[0][1], ...[...clothes, ...(shape.spark || [])].map(rect => rect[1]));
-    const scale = Math.min(width / w, height / h);
-    const y = (scale * (h - top - shape.ground) - height) / 2;
+    const scale = Math.min(width / w, height / (bottom - frameTop));
+    const y = (scale * (bottom + frameTop - top - shape.ground) - height) / 2;
     position = ` x="${-width / 2}" y="${y}"`;
   }
-  return `<svg class="mascot mascot-${kind}" viewBox="0 0 ${w} ${h}"${position} width="${width}" height="${height}" style="--fit:${fit};--ground-inset:${h - shape.ground}px" shape-rendering="crispEdges" aria-hidden="true">${inner}</svg>`;
+  return `<svg class="mascot mascot-${kind}" viewBox="0 ${frameTop} ${w} ${bottom - frameTop}"${position} width="${width}" height="${height}" style="--fit:${fit};--aspect:${w / (bottom - frameTop)};--headroom:${-frameTop}px;--ground-inset:${bottom - shape.ground}px"${drawn ? '' : ' shape-rendering="crispEdges"'} aria-hidden="true">${group('m-turn', inner)}</svg>`;
 }
 
 export const brandSVG = size => mascotSVG({ hex: '#c7c6c0', mascot: { accessory: 'visor' } }, size);

@@ -50,6 +50,7 @@ function limitsNote(detectState, reported) {
   if (!detectState) return 'checking';
   if (detectState === 'cli-missing') return 'missing';
   if (reported?.otherLogin) return 'other';
+  if (reported?.unmetered) return 'unmetered';
   return detectState === 'error' || reported ? 'failed' : 'signin';
 }
 

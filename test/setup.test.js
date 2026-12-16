@@ -32,6 +32,7 @@ test('an app that is missing shows its install command only when the installer i
   assert.strictEqual(tools.git.command, 'winget install --id Git.Git -e');
   assert.strictEqual(tools['claude-cli'].command, 'winget install Anthropic.ClaudeCode');
   assert.strictEqual(tools['codex-cli'].command, 'npm i -g @openai/codex');
+  assert.strictEqual(tools['opencode-cli'].command, 'npm i -g @opencode/cli --allow-scripts=@opencode/cli');
   assert.match(tools['chatgpt-desktop'].download, /^https:\/\//);
 });
 
