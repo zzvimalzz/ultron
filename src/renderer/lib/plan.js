@@ -3,7 +3,7 @@ import { ago } from './format.js';
 
 const TONES = { free: 'muted', paid: 'accent', team: 'accent' };
 // What to pick when the CLI can't report the plan; each value is a plan name the tier table understands.
-const PLANS = { claude: ['Free', 'Pro', 'Max', 'Team'], chatgpt: ['Free', 'Plus', 'Pro', 'Business'] };
+const PLANS = { claude: ['Free', 'Pro', 'Max', 'Team'], chatgpt: ['Free', 'Plus', 'Pro', 'Business'], opencode: ['Free', 'Go'] };
 export const planChoices = provider => (PLANS[provider] || []).map(name => [name.toLowerCase(), name]);
 
 const DETECT_NOTES = {

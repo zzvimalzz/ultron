@@ -1,5 +1,6 @@
 import { $, esc, on } from '../lib/dom.js';
-import { ACCESSORIES, COLORS, EYES, colorHex, mascotSVG } from '../lib/mascots.js';
+import { ACCESSORIES, SHARED_ACCESSORIES, COLORS, EYES, MONO, colorHex, mascotSVG } from '../lib/mascots.js';
+import { DRAWN } from '../lib/drawn.js';
 import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer, withSpinner } from '../lib/ui.js';
 import { appUpdateBadge, cliUpdateBadge, detectNote, planBadge, planChoices } from '../lib/plan.js';
 import { ago } from '../lib/format.js';
@@ -19,19 +20,23 @@ const folderField = (name, label, value) =>
 function appearance(draft) {
   const picks = (list, key, preview) => `<div class="picks">${list.map(x => `<button class="pick ${draft.mascot[key] === x.id ? 'on' : ''}" data-${key}="${x.id}">`
     + `${mascotSVG(preview(x.id), 30)}${x.label}</button>`).join('')}</div>`;
+  const drawn = DRAWN[draft.provider];
+  const swatches = [...(drawn?.mono ? [[0, MONO]] : []), ...COLORS.map((c, i) => [i + 1, c])];
   return {
     look: `<div class="preview" style="--account:${colorHex(draft.color)}">${mascotSVG(draft, 104)}</div>`
-      + `<div class="swatches">${COLORS.map((c, i) => `<button class="swatch ${draft.color === i + 1 ? 'on' : ''}" data-color="${i + 1}" aria-label="${c.name}" style="background:${c.hex}"></button>`).join('')}</div>`,
+      + `<div class="swatches">${swatches.map(([slot, c]) => `<button class="swatch ${draft.color === slot ? 'on' : ''}" data-color="${slot}" aria-label="${c.name}" style="background:${c.hex}"></button>`).join('')}</div>`,
     fields: `${field('name', 'Name', draft.name, 'maxlength="32"')}${field('subtitle', 'Label', draft.subtitle, 'maxlength="40" placeholder="Optional"')}`
-      + `<div class="field"><label>Accessory</label>${picks(ACCESSORIES, 'accessory', id => ({ ...draft, mascot: { ...draft.mascot, accessory: id } }))}</div>`
-      + `<div class="field"><label>Eyes</label>${picks(EYES, 'eyes', id => ({ ...draft, mascot: { accessory: 'none', eyes: id } }))}</div>`,
+      + `<div class="field"><label>Accessory</label>${picks(drawn ? SHARED_ACCESSORIES : ACCESSORIES, 'accessory', id => ({ ...draft, mascot: { ...draft.mascot, accessory: id } }))}</div>`
+      + (drawn ? '' : `<div class="field"><label>Eyes</label>${picks(EYES, 'eyes', id => ({ ...draft, mascot: { accessory: 'none', eyes: id } }))}</div>`),
   };
 }
+
+const HOME_LABELS = { claude: 'CLI config folder', chatgpt: 'Codex home folder', opencode: 'OpenCode home folder' };
 
 const advanced = draft => `<details class="adv"><summary class="cap">Advanced</summary>`
   + `${draft.provider === 'claude' ? field('args', 'Desktop app arguments', draft.args, 'placeholder="--user-data-dir=&quot;…&quot;"') : ''}`
   + `${folderField('dataDir', 'Profile folder', draft.dataDir)}`
-  + `${folderField('cliHome', draft.provider === 'claude' ? 'CLI config folder' : 'Codex home folder', draft.cliHome)}</details>`;
+  + `${folderField('cliHome', HOME_LABELS[draft.provider], draft.cliHome)}</details>`;
 
 const withProfileFolder = account => {
   const custom = /--user-data-dir=("?)([^"]+)\1/.exec(account.args || '');
@@ -173,7 +178,7 @@ function stepView(s) {
     + `${button('Cancel', { attrs: 'data-close' })}${button(next, { kind: 'primary', attrs: 'data-next' })}</div>`;
   if (s.step === 0) {
     const tiles = Object.entries(s.installs).map(([provider, info]) => `<div class="tile-wrap"><button class="tile ${s.provider === provider ? 'on' : ''}" data-provider="${provider}">`
-      + `${mascotSVG({ provider, color: info.color || 2 }, 56)}<span>${esc(info.label)}</span></button>`
+      + `${mascotSVG({ provider, color: info.color ?? 2 }, 56)}<span>${esc(info.label)}</span></button>`
       + `${info.launchOnly || info.desktop || info.cli ? '' : `<a class="tile-link" href="${esc(info.download)}" target="_blank">Download</a>`}</div>`).join('');
     return frame(`${head}<div class="modal-body"><div class="tiles">${tiles}</div></div>${nav(false, 'Next')}`);
   }
@@ -217,7 +222,7 @@ async function addAccount() {
     draw();
     if (step === 1) { refreshStatus(); poll = setInterval(refreshStatus, POLL_MS); }
   };
-  // The account is saved when the sign-in step opens, so its CLI home exists for the login.
+  // The account is saved when the sign-in step opens, so its CLI home exists for the login; cancelling takes it out again.
   const saveDraft = async () => {
     const old = s.draft;
     if (!old || old.provider !== s.provider) {
@@ -230,9 +235,15 @@ async function addAccount() {
 
   const closeModal = openModal(stepView(s));
   const close = () => { clearInterval(poll); closeModal(); };
+  const cancel = async () => {
+    close();
+    if (!s.draft) return;
+    await saveConfig({ accounts: state.config.accounts.filter(a => a.id !== s.draft.id) });
+    onSaved();
+  };
   modal.onclick = async e => {
     const t = e.target.closest('button, a') || e.target;
-    if (e.target === modal || t.closest('[data-close]')) return close();
+    if (e.target === modal || t.closest('[data-close]')) return cancel();
     if (t.dataset.provider) { s.provider = t.dataset.provider; return draw(); }
     if (t.matches('[data-back]')) { if (s.step === 2) readFields(); return goTo(s.step - 1); }
     if (t.dataset.signIn) {

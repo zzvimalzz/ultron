@@ -5,22 +5,33 @@ const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
 
 // Every path the modules resolve at load time points at a temp folder, never the real user data.
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-accounts-'));
 Object.assign(process.env, { HOME: TEMP, USERPROFILE: TEMP, LOCALAPPDATA: path.join(TEMP, 'Local'), APPDATA: path.join(TEMP, 'Roaming') });
 
-const { CLIS, cliEnv, modelArgs, signedIn, spawnCli } = require('../src/hub/cli');
+const { CLIS, cliEnv, modelArgs, signedIn, signInStamp, spawnCli } = require('../src/hub/cli');
 const { blankAccount, createStore, migrate } = require('../src/main/config');
 const { availableTargets, openAccount } = require('../src/main/targets');
 
 const acct = (provider, cliHome = '') => ({ id: `${provider}-1`, provider, cliHome });
+
+test('an account from a newer version stays in config without offering a launch target', async () => {
+  const account = acct('future-provider');
+  const config = migrate({ accounts: [account] });
+  assert.ok(config.accounts.includes(account));
+  assert.deepStrictEqual(availableTargets(account, config.accounts), []);
+  await assert.rejects(openAccount(account, '', config.accounts), /requires a newer version/);
+});
 
 test('cliEnv sets the home variable only for an account with its own home', () => {
   const base = { PATH: 'x', ELECTRON_RUN_AS_NODE: '1' };
   assert.deepStrictEqual(cliEnv(acct('claude'), base), { PATH: 'x' });
   assert.deepStrictEqual(cliEnv(acct('claude', 'C:\\homes\\one'), base), { PATH: 'x', CLAUDE_CONFIG_DIR: 'C:\\homes\\one' });
   assert.strictEqual(cliEnv(acct('chatgpt', 'C:\\homes\\two'), base).CODEX_HOME, 'C:\\homes\\two');
+  const { XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_STATE_HOME } = cliEnv(acct('opencode', TEMP), base);
+  assert.deepStrictEqual([XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_STATE_HOME], [['.local', 'share'], ['.config'], ['.local', 'state']].map(parts => path.join(TEMP, ...parts)));
   assert.strictEqual(base.ELECTRON_RUN_AS_NODE, '1');
 });
 
@@ -30,6 +41,32 @@ test('signedIn only checks that the credentials file exists', () => {
   fs.writeFileSync(path.join(home, CLIS.claude.credentials), '');
   assert.strictEqual(signedIn(acct('claude', home)), true);
   assert.strictEqual(signedIn(acct('chatgpt', home)), false);
+});
+
+test('OpenCode is signed in once its database holds a sign-in', () => {
+  const home = fs.mkdtempSync(path.join(TEMP, 'opencode-'));
+  const account = acct('opencode', home);
+  assert.strictEqual(signedIn(account), false);
+  const dir = path.join(home, '.local', 'share', 'opencode');
+  fs.mkdirSync(dir, { recursive: true });
+  const db = new DatabaseSync(path.join(dir, 'opencode.db'));
+  db.exec('CREATE TABLE credential (integration_id TEXT, time_updated INTEGER)');
+  assert.strictEqual(signedIn(account), false);
+  db.prepare('INSERT INTO credential VALUES (?, ?)').run('opencode', 1000);
+  db.close();
+  assert.deepStrictEqual([signedIn(account), signInStamp(account)], [true, 1000]);
+});
+
+test('the first OpenCode account is the installed one and later ones are CLI only; none joins the crew yet', () => {
+  const { publish } = require('../src/main/crew');
+  const first = blankAccount('opencode', []);
+  const second = blankAccount('opencode', [first]);
+  assert.deepStrictEqual([first.cliHome, first.openWith, first.dataDir], ['', 'opencode-desktop', path.join(TEMP, 'Roaming', 'ai.opencode.desktop')]);
+  assert.deepStrictEqual([second.cliHome, second.openWith, second.dataDir], [path.join(TEMP, '.ultron', 'homes', second.id), 'opencode-cli', '']);
+  assert.ok(!availableTargets(first, [first]).some(t => t.id === 'vscode'));
+
+  publish({ accounts: [first], memory: { dir: TEMP } }, {}, []);
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(TEMP, '.ultron', 'crew.json'), 'utf8')).agents, []);
 });
 
 test('a new account gets its own CLI home under the hub folder, created when the account is saved', async () => {
@@ -109,9 +146,10 @@ test('Gemini and Grok are launch-only: web target only, no CLI home, never in th
   const claude = { ...blankAccount('claude', []), id: 'claude-1' };
   assert.deepStrictEqual([isLaunchOnly('gemini'), isLaunchOnly('grok'), isLaunchOnly('claude')], [true, true, false]);
   assert.deepStrictEqual([gemini.name, grok.name, gemini.openWith, gemini.cliHome], ['Gemini 1', 'Grok 1', 'web', '']);
+  assert.strictEqual(grok.color, 0, 'Grok starts black and white');
   assert.deepStrictEqual(availableTargets(gemini, [gemini, grok]).map(t => t.id), ['web']);
   assert.strictEqual(signedIn(gemini), false);
-  assert.deepStrictEqual(installs().gemini, { label: 'Gemini', color: 7, launchOnly: true });
+  assert.deepStrictEqual(installs().gemini, { label: 'Gemini', color: 1, launchOnly: true });
 
   const config = { accounts: [gemini, grok, claude], memory: { dir: TEMP } };
   publish(config, {}, []);

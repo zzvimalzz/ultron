@@ -25,7 +25,7 @@ const FAILED = ['error', 'cli-missing'];
 function merge(previous, found) {
   if (!previous) return found;
   if (FAILED.includes(found.state)) return { ...previous, state: found.state, checkedAt: found.checkedAt };
-  const lost = found.limits && !found.limits.otherLogin && !found.limits.windows.length && previous.limits?.windows.length;
+  const lost = found.limits && !found.limits.otherLogin && !found.limits.unmetered && !found.limits.windows.length && previous.limits?.windows.length;
   return lost ? { ...found, limits: previous.limits } : found;
 }
 

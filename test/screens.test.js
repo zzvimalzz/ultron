@@ -18,7 +18,15 @@ const step = (name, js) => ({ name, js, wait: 700, shot: false });
 
 const STEPS = [
   step('accounts', count('#page-accounts .acct')),
-  step('drawer', `${click('#page-accounts [data-edit]')} 1`),
+  step('drawer', `${click('#page-accounts .acct:has(.mascot-chatgpt) [data-edit]')} 1`),
+  step('mascot-accessories-fit', `(() => {
+    const picks = [...document.querySelectorAll('#drawer [data-accessory]')];
+    return picks.length > 1 && picks.every(pick => {
+      const frame = pick.getBoundingClientRect();
+      const art = pick.querySelector('.m-all').getBoundingClientRect();
+      return art.height > 0 && art.height <= 32 && art.top >= frame.top + 2 && art.bottom < frame.bottom;
+    });
+  })()`),
   step('drawerClosed', "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1"),
   ...['usage', 'forecast', 'settings', 'ultron', 'delegation'].flatMap(page => [
     step(`open-${page}`, `${click(`[data-page="${page}"]`)} 1`),
@@ -33,6 +41,68 @@ const STEPS = [
   step('open-conversations', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); ${click('#page-delegation [data-seg="dgview"] [data-value="chats"]')} ${count('#page-delegation .dg-chat-row')}`),
   step('conversation', `${click('#page-delegation .dg-chat-row')} ${count('#page-delegation .dg-msg')}`),
   step('conversation-job', `${click('#page-delegation .dg-tag')} ${count('#page-delegation .dg-thread .dg-msg')}`),
+  step('open-world-settings', `${click('[data-page="settings"]')} 1`),
+  step('world-locked', `(() => {
+    const tab = document.querySelector('[data-page="world"]');
+    tab.click();
+    return tab.hidden && getComputedStyle(tab).display === 'none' && !document.querySelector('#page-world.active');
+  })()`),
+  step('world-tap-count', `(() => {
+    const icon = document.querySelector('[data-about-icon]');
+    const tab = document.querySelector('[data-page="world"]');
+    for (let i = 0; i < 7; i++) icon.click();
+    document.querySelector('#page-settings h1').click();
+    for (let i = 0; i < 7; i++) icon.click();
+    if (!tab.hidden || document.querySelector('#toasts').textContent.includes('3 taps more unlocks world')) return false;
+    icon.click();
+    if (!tab.hidden || !document.querySelector('#toasts').textContent.includes('3 taps more unlocks world')) return false;
+    icon.click();
+    if (!tab.hidden) return false;
+    icon.click();
+    return !tab.hidden;
+  })()`),
+  step('world-residents', `(() => {
+    ${click('[data-page="world"]')}
+    ${click('[data-world-pause]')}
+    const residents = [...document.querySelectorAll('.world-resident')];
+    const robot = residents[1];
+    robot.click();
+    return residents.length === 2 && robot.dataset.face === 'front' && robot.dataset.action === 'talk'
+      && robot.querySelector('.m-accessory rect') && robot.querySelector('.world-bubble:not([hidden])') !== null
+      && document.querySelector('.world-stage').classList.contains('paused');
+  })()`),
+  step('world-turn-reveals-profile', `(() => {
+    const robot = document.querySelector('.world-resident:has(.mascot-chatgpt)');
+    const claude = document.querySelector('.world-resident:has(.mascot-claude)');
+    const matrix = (actor, part) => new DOMMatrix(getComputedStyle(actor.querySelector(part)).transform);
+    for (const actor of [robot, claude]) {
+      actor.querySelector('.m-turn').style.transition = 'none';
+      actor.dataset.face = 'left';
+    }
+    const left = matrix(robot, '.m-screen-plane');
+    const leftScreen = getComputedStyle(robot.querySelector('.m-terminal-side-left')).opacity;
+    const eyes = claude.querySelector('.m-face-plane');
+    const leftGaze = parseFloat(getComputedStyle(eyes).translate);
+    robot.dataset.face = 'right';
+    claude.dataset.face = 'right';
+    const right = matrix(robot, '.m-screen-plane');
+    return left.e < right.e && leftScreen === '1' && getComputedStyle(robot.querySelector('.m-terminal-side-right')).opacity === '1'
+      && !claude.querySelector('.m-box-side')
+      && leftGaze < parseFloat(getComputedStyle(eyes).translate);
+  })()`),
+  step('world-leave', `${click('[data-page="accounts"]')} !document.querySelector('.world-stage')`),
+  step('open-world-controls', `${click('[data-page="settings"]')} 1`),
+  step('world-disable-and-unlock-again', `(() => {
+    const toggle = document.querySelector('[data-toggle="world"][aria-checked="true"]');
+    const tab = document.querySelector('[data-page="world"]');
+    toggle.click();
+    if (!tab.hidden || document.querySelector('[data-toggle="world"]')) return false;
+    const icon = document.querySelector('[data-about-icon]');
+    for (let i = 0; i < 9; i++) icon.click();
+    if (!tab.hidden || document.querySelector('[data-toggle="world"]')) return false;
+    icon.click();
+    return !tab.hidden && !!document.querySelector('[data-toggle="world"][aria-checked="true"]');
+  })()`),
 ];
 
 test('every screen opens without an error', async t => {
@@ -44,7 +114,7 @@ test('every screen opens without an error', async t => {
   const userData = path.join(temp, 'data');
   const out = path.join(temp, 'out');
   fs.mkdirSync(userData, { recursive: true });
-  const account = (id, provider, name) => ({ id, provider, name, dataDir: path.join(temp, id), cliHome: '', openWith: 'web', color: 0, mascot: {} });
+  const account = (id, provider, name) => ({ id, provider, name, dataDir: path.join(temp, id), cliHome: '', openWith: 'web', color: 0, mascot: { accessory: 'sprout' } });
   fs.writeFileSync(path.join(userData, 'config.json'), JSON.stringify({ setupDone: true, accounts: [account('one', 'claude', 'Claude'), account('two', 'chatgpt', 'ChatGPT')] }));
   fs.writeFileSync(path.join(temp, 'steps.json'), JSON.stringify(STEPS));
 

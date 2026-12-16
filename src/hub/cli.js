@@ -8,18 +8,31 @@ const path = require('path');
 
 const CLIS = {
   claude: {
-    command: 'claude', homeEnv: 'CLAUDE_CONFIG_DIR', defaultHome: path.join(os.homedir(), '.claude'),
+    command: 'claude', homeEnv: home => ({ CLAUDE_CONFIG_DIR: home }), defaultHome: path.join(os.homedir(), '.claude'),
     transcripts: 'projects', instructions: 'CLAUDE.md', credentials: '.credentials.json', login: ['auth', 'login'],
     modelArgs: model => ['--model', model], effortArgs: effort => ['--effort', effort], cheapModel: /haiku/i,
     npmPackage: '@anthropic-ai/claude-code', updateCommand: 'claude update', channelKey: 'autoUpdatesChannel',
   },
   chatgpt: {
-    command: 'codex', homeEnv: 'CODEX_HOME', defaultHome: path.join(os.homedir(), '.codex'),
+    command: 'codex', homeEnv: home => ({ CODEX_HOME: home }), defaultHome: path.join(os.homedir(), '.codex'),
     transcripts: 'sessions', instructions: 'AGENTS.md', credentials: 'auth.json', login: ['login'],
     modelArgs: model => ['-m', model], effortArgs: effort => ['-c', `model_reasoning_effort=${effort}`], cheapModel: /mini/i,
     npmPackage: '@openai/codex', updateCommand: 'npm install -g @openai/codex',
   },
+  // No `instructions` or `transcripts` yet: Ultron only signs it in, checks it and opens it. Its home stands in for the
+  // user's home folder, so the XDG folders under it keep one account's database, settings and sign-ins apart.
+  opencode: {
+    command: 'opencode', defaultHome: os.homedir(), login: ['auth', 'login', 'opencode'],
+    // The desktop app's server holds OpenCode's port, so an account with its own home can't start one: it runs a private one.
+    ownHomeArgs: ['--standalone'],
+    homeEnv: home => ({ XDG_DATA_HOME: path.join(home, '.local', 'share'), XDG_CONFIG_HOME: path.join(home, '.config'), XDG_STATE_HOME: path.join(home, '.local', 'state') }),
+    // npm skips install scripts unless told to, and without this one the command is a placeholder that won't run.
+    npmPackage: '@opencode/cli', updateCommand: 'npm install -g @opencode/cli@latest --allow-scripts=@opencode/cli',
+  },
 };
+
+// Agents are the providers that take Ultron's memory and hub, and can be given work.
+const isAgent = provider => Boolean(CLIS[provider]?.instructions);
 
 // App execution aliases (WindowsApps\*.exe) can't be stat'ed, only lstat'ed.
 function exists(p) {
@@ -46,12 +59,31 @@ const homeOf = account => account.cliHome || CLIS[account.provider].defaultHome;
 function cliEnv(account, base = process.env) {
   const env = { ...base };
   delete env.ELECTRON_RUN_AS_NODE;
-  if (account.cliHome) env[CLIS[account.provider].homeEnv] = account.cliHome;
+  if (account.cliHome) Object.assign(env, CLIS[account.provider].homeEnv(account.cliHome));
   return env;
 }
 
-// Existence only: the credentials file holds tokens and is never read here.
-const signedIn = account => Boolean(CLIS[account.provider]) && exists(path.join(homeOf(account), CLIS[account.provider].credentials));
+// OpenCode keeps sign-ins in its database: only when they last changed is read, never a key.
+function databaseStamp(home) {
+  let db;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(path.join(home, '.local', 'share', 'opencode', 'opencode.db'), { readOnly: true });
+    return db.prepare('SELECT max(time_updated) AS at FROM credential').get().at || 0;
+  } catch {
+    return 0;
+  } finally {
+    db?.close();
+  }
+}
+
+// Changes when a login rewrites the sign-in, and is 0 without one. A credentials file is only ever stat'ed: it holds tokens.
+function signInStamp(account) {
+  if (account.provider === 'opencode') return databaseStamp(homeOf(account));
+  try { return fs.lstatSync(path.join(homeOf(account), CLIS[account.provider].credentials)).mtimeMs; } catch { return 0; }
+}
+
+const signedIn = account => Boolean(CLIS[account.provider]) && signInStamp(account) > 0;
 
 // The chosen model and effort as CLI arguments.
 function modelArgs(account) {
@@ -86,19 +118,40 @@ const CLAUDE_WINDOWS = { five_hour: 300, seven_day: 10080 };
 const TIERS = {
   claude: [[/free/i, 'free'], [/team|enterprise/i, 'team'], [/pro|max|paid/i, 'paid']],
   chatgpt: [[/^free$/i, 'free'], [/team|business|enterprise|edu/i, 'team'], [/plus|pro|go|paid/i, 'paid']],
+  opencode: [[/free/i, 'free'], [/go|console|paid/i, 'paid']],
 };
 
 const tierOf = (provider, plan) => (plan && TIERS[provider].find(([pattern]) => pattern.test(plan))?.[1]) || 'unknown';
 
 const killTree = pid => childProcess.execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
 
+// The account's CLI, run away from any project so no project settings apply.
+function startCli(account, args, stdin, env) {
+  const exe = which(CLIS[account.provider].command);
+  if (!exe) throw Object.assign(new Error('CLI not installed'), { state: 'cli-missing' });
+  return spawnCli(exe, args, { env: { ...cliEnv(account), ...env }, cwd: os.tmpdir(), stdio: [stdin, 'pipe', 'ignore'], windowsHide: true });
+}
+
+// Runs one command to its end and resolves with what it printed.
+function capture(account, args, env) {
+  return new Promise((resolve, reject) => {
+    const child = startCli(account, args, 'ignore', env);
+    let out = '';
+    const timer = setTimeout(() => { if (child.pid) killTree(child.pid); reject(new Error('Timed out')); }, DETECT_TIMEOUT_MS);
+    child.stdout.on('data', chunk => { out += chunk; });
+    child.once('error', err => { clearTimeout(timer); reject(err); });
+    child.once('close', code => {
+      clearTimeout(timer);
+      if (code) reject(new Error(`CLI exited with ${code}`)); else resolve(out);
+    });
+  });
+}
+
 // Starts the CLI, feeds it JSON lines and resolves with the first value `onMessage` returns.
 // No model call is made, so this costs nothing; the process tree is killed once the answer is in.
 function converse(account, args, { start, onMessage }) {
   return new Promise((resolve, reject) => {
-    const exe = which(CLIS[account.provider].command);
-    if (!exe) return reject(Object.assign(new Error('CLI not installed'), { state: 'cli-missing' }));
-    const child = spawnCli(exe, args, { env: cliEnv(account), cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    const child = startCli(account, args, 'pipe');
     let buffer = '';
     let done = false;
     const finish = (err, value) => {
@@ -216,7 +269,40 @@ async function detectCodex(account, { version = '0' } = {}) {
   return parseCodexReplies(replies);
 }
 
-const DETECTORS = { claude: detectClaude, chatgpt: detectCodex };
+// OpenCode Go's windows, by the names its limits request uses.
+const OPENCODE_WINDOWS = { rolling: 300, weekly: 10080, monthly: 43200 };
+
+// `data` is what the limits request answers: null when signed out of OpenCode's service, and `go` only on a Go plan.
+// A plan without `go` has no usage windows at all.
+function parseOpencodeLimits(data) {
+  const windows = Object.entries(OPENCODE_WINDOWS).flatMap(([name, minutes]) => {
+    const found = data?.go?.[name];
+    return found ? [{ minutes, percent: found.percent, resetsAt: found.resetsAt || 0 }] : [];
+  });
+  const plan = data?.go ? 'Go' : data?.budgets?.length ? 'Console' : data?.workspace ? 'Free' : null;
+  return { plan, tier: tierOf('opencode', plan), limits: { windows, unmetered: !data?.go } };
+}
+
+// `opencode models` prints one `provider/model` per line.
+function parseOpencodeModels(text) {
+  const listed = text.split(/\r?\n/).map(line => line.trim()).filter(line => /^[\w.-]+\/\S+$/.test(line)).map(id => {
+    const [provider, ...name] = id.split('/');
+    return { id, label: name.join('/'), description: provider, efforts: [] };
+  });
+  if (!listed.length) throw new Error('No models listed');
+  return withDefault(listed);
+}
+
+// Each command gets a server of its own (`--standalone`), so an account never talks to the one the desktop app runs.
+// A check must not update the CLI behind the user's back: an npm update without its install script breaks it.
+async function detectOpencode(account) {
+  const env = { OPENCODE_DISABLE_AUTOUPDATE: '1' };
+  const limits = await capture(account, ['--standalone', 'api', 'GET', '/api/experimental/usage/limits'], env);
+  const models = await capture(account, ['--standalone', 'models'], env);
+  return { ...parseOpencodeLimits(JSON.parse(limits).data), models: parseOpencodeModels(models) };
+}
+
+const DETECTORS = { claude: detectClaude, chatgpt: detectCodex, opencode: detectOpencode };
 
 // Offline fallback for a missing or unresponsive CLI: the plan field and nothing else from the credentials file.
 const OFFLINE_PLANS = {
@@ -224,12 +310,8 @@ const OFFLINE_PLANS = {
   chatgpt: credentials => JSON.parse(Buffer.from(credentials.tokens.id_token.split('.')[1], 'base64url').toString())['https://api.openai.com/auth']?.chatgpt_plan_type,
 };
 
-// Changes when a login rewrites the credentials file, which is only ever stat'ed.
-function signInStamp(account) {
-  try { return fs.lstatSync(path.join(homeOf(account), CLIS[account.provider].credentials)).mtimeMs; } catch { return 0; }
-}
-
 function offlinePlan(account) {
+  if (!OFFLINE_PLANS[account.provider]) return null;
   try {
     const file = path.join(homeOf(account), CLIS[account.provider].credentials);
     return OFFLINE_PLANS[account.provider](JSON.parse(fs.readFileSync(file, 'utf8'))) || null;
@@ -249,4 +331,4 @@ async function detect(account, options) {
   }
 }
 
-module.exports = { CLIS, CLAUDE_WINDOWS, exists, which, exeStamp, homeOf, cliEnv, signedIn, signInStamp, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseClaudeUsage, parseCodexReplies, detect };
+module.exports = { CLIS, isAgent, CLAUDE_WINDOWS, exists, which, exeStamp, homeOf, cliEnv, signedIn, signInStamp, spawnCli, killTree, modelArgs, tierOf, parseClaudeInit, parseClaudeUsage, parseCodexReplies, parseOpencodeLimits, parseOpencodeModels, detect };

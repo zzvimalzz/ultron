@@ -3,7 +3,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { NODE_LAUNCHER, unpacked, writeJson } = require('../hub/files');
-const { CLIS, homeOf } = require('../hub/cli');
+const { CLIS, isAgent, homeOf } = require('../hub/cli');
 const { log } = require('../hub/log');
 const { resolveDataDir } = require('./profiles');
 const skills = require('./skills');
@@ -19,8 +19,8 @@ const serverEntry = (provider, account) => ({ command: process.execPath, args: [
 
 function agentHomes(accounts) {
   const key = home => path.resolve(home).toLowerCase();
-  const homes = new Map(Object.entries(CLIS).map(([provider, cli]) => [key(cli.defaultHome), { provider, home: cli.defaultHome }]));
-  for (const a of accounts.filter(x => x.cliHome)) {
+  const homes = new Map(Object.entries(CLIS).filter(([provider]) => isAgent(provider)).map(([provider, cli]) => [key(cli.defaultHome), { provider, home: cli.defaultHome }]));
+  for (const a of accounts.filter(x => x.cliHome && isAgent(x.provider))) {
     const shared = homes.get(key(a.cliHome));
     homes.set(key(a.cliHome), shared ? { ...shared, account: null } : { provider: a.provider, home: a.cliHome, account: a.id });
   }

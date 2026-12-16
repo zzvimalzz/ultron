@@ -43,8 +43,8 @@ function linkSpawned(sessions, transcriptsOf) {
 
 // Shared homes hold every account's sessions; an account with its own CLI home owns everything in it.
 function transcriptSources(accounts) {
-  const shared = Object.entries(CLIS).map(([provider, cli]) => ({ provider, root: path.join(cli.defaultHome, cli.transcripts), account: null }));
-  const own = accounts.filter(a => a.cliHome)
+  const shared = Object.entries(CLIS).filter(([, cli]) => cli.transcripts).map(([provider, cli]) => ({ provider, root: path.join(cli.defaultHome, cli.transcripts), account: null }));
+  const own = accounts.filter(a => a.cliHome && CLIS[a.provider]?.transcripts)
     .map(a => ({ provider: a.provider, root: path.join(a.cliHome, CLIS[a.provider].transcripts), account: a.id }));
   return [...own, ...shared.filter(s => !own.some(o => path.resolve(o.root) === path.resolve(s.root)))];
 }

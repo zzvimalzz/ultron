@@ -8,7 +8,7 @@ const { resolveDataDir, isRunning, profileReady, lastActivityAt } = require('./p
 const { installs, availableTargets, openAccount, openSession, signIn, updateCli, updateApp, isLaunchOnly } = require('./targets');
 const { appRows, runInstall } = require('./setup');
 const { createUpdater } = require('./updater');
-const { CLIS, signedIn } = require('../hub/cli');
+const { CLIS, isAgent, signedIn } = require('../hub/cli');
 const { createUsage } = require('./usage');
 const { SERVER, agentHomes, connectAgents, disconnectAgents, saveSkill, removeSkill } = require('./agents');
 const skills = require('./skills');
@@ -154,7 +154,7 @@ async function overview() {
     const authed = signedIn(a);
     return [a.id, {
       limits, limitsNote: limits ? '' : limitsNote(authed ? detection.stateOf(a.id) : 'signed-out', reported),
-      running, working, lastOpened, signedIn: authed, launchOnly: isLaunchOnly(a.provider), tokens: used?.total, activeMs: used?.activeMs,
+      running, working, lastOpened, signedIn: authed, launchOnly: isLaunchOnly(a.provider), agent: isAgent(a.provider), tokens: used?.total, activeMs: used?.activeMs,
       plan: answered ? a.planAnswer : detection.planOf(a), tier: crew.effectiveTier(a, detected), eligible: crew.eligible(a, detected),
       answered, detectState: detection.stateOf(a.id), detecting: detection.detecting(a.id), checkedAt: detection.checkedAt(a), cli: cliVersions.of(a.provider), app: appVersions.of(a.provider),
     }];

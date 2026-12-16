@@ -4,7 +4,7 @@
 
 # Ultron
 
-**A live map, launcher and usage dashboard for your Claude and ChatGPT desktop accounts.**
+**A live map, launcher and usage dashboard for your Claude, ChatGPT and OpenCode accounts.**
 
 **[ultron.swymble.com](https://ultron.swymble.com)**
 
@@ -44,7 +44,7 @@ I built Ultron for my own PC, to keep track of several Claude and ChatGPT accoun
 
 ### Accounts
 
-Several Claude and ChatGPT accounts side by side. Each card shows the plan, how much of the 5-hour and weekly limits is spent, and an **Update** tag when the CLI or the desktop app is out of date (click it to update).
+Several Claude, ChatGPT and OpenCode accounts side by side. OpenCode accounts can be opened and show their plan and Go limits; their sessions aren't counted or given work yet. Each card shows the plan, how much of the 5-hour and weekly limits is spent, and an **Update** tag when the CLI or the desktop app is out of date (click it to update).
 
 <p align="center">
   <img src="docs/screenshots/accounts.png" alt="The Accounts page in the dark theme" width="49%">
@@ -96,7 +96,7 @@ Facts about you wait under **To confirm** until you review them. Skills (the bui
 
 ## Install
 
-You need Windows and at least one of the [Claude](https://claude.ai/download) or [ChatGPT](https://chatgpt.com/download) desktop apps. Claude Code and Codex are optional, but plans, usage and the live map come from them.
+You need Windows and at least one of the [Claude](https://claude.ai/download), [ChatGPT](https://chatgpt.com/download) or [OpenCode](https://opencode.ai/download) desktop apps. The Claude Code, Codex and OpenCode CLIs are optional, but plans, usage and the live map come from them.
 
 1. Download `Ultron-Setup-<version>.exe` from [ultron.swymble.com](https://ultron.swymble.com) or [Releases](../../releases/latest).
 2. Run it. If Windows shows "Windows protected your PC", choose **More info → Run anyway**.
@@ -111,11 +111,13 @@ npm install
 npm start
 ```
 
+After that, double-clicking `Start Ultron.bat` does the same, closing any Ultron that is running first.
+
 ## Privacy
 
 Everything stays on your PC unless you turn on device sharing, which uses a server you set up.
 
-- Usage is read from `~/.claude/projects`, `~/.codex/sessions` and each account's CLI folder. Plans and limits come from the account's own CLI, with no model call.
+- Usage is read from `~/.claude/projects`, `~/.codex/sessions` and each account's CLI folder. Plans and limits come from the account's own CLI, with no model call. Of OpenCode's database, only the time of the last sign-in is read.
 - Usage history keeps token counts, models, times and folder names, never conversation text.
 - The memory vault is plain Markdown in a folder you choose. Secret-looking notes are refused.
 - The activity log in `~/.ultron/logs` records what ran and how long it took, never message or note text.
@@ -138,4 +140,4 @@ Ultron is a [Swymble](https://swymble.com) project.
 
 Ultron is released under the [MIT License](LICENSE): do what you like with it, but it comes with no warranty.
 
-Ultron is an independent project. It isn't affiliated with, endorsed by or sponsored by Anthropic or OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners.
+Ultron is an independent project. It isn't affiliated with, endorsed by or sponsored by Anthropic, OpenAI, OpenCode or xAI. Claude, Claude Code, ChatGPT, Codex, OpenCode and Grok are trademarks of their respective owners.

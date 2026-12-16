@@ -25,7 +25,7 @@ function account(provider, index, fields) {
     provider,
     name: provider === 'chatgpt' ? 'ChatGPT' : `${PROVIDERS[provider].label} ${index + 1}`,
     subtitle: '',
-    color: PROVIDERS[provider].color || [2, 1, 7, 5, 4, 8][index % 6],
+    color: PROVIDERS[provider].color ?? [2, 1, 7, 5, 4, 8][index % 6],
     mascot: { accessory: 'none', eyes: 'normal' },
     args: '',
     dataDir: '',
@@ -40,6 +40,7 @@ function account(provider, index, fields) {
 }
 
 const chatgptDataDir = () => path.join(ROAMING, 'Codex', 'web', 'Codex');
+const opencodeDataDir = () => path.join(ROAMING, 'ai.opencode.desktop');
 const usesOwnProfile = a => /--user-data-dir=/.test(a.args || '');
 
 function freeClaudeProfile(accounts) {
@@ -52,13 +53,18 @@ function freeClaudeProfile(accounts) {
 
 // A new account gets its own CLI home. A new Claude account also gets its own desktop profile (and so its own
 // sign-in) once the default one is taken; a second ChatGPT account has no desktop app of its own and opens in the CLI.
+// The first OpenCode account is the one OpenCode already has, shared by its desktop app and CLI; later ones are CLI only.
 function blankAccount(provider, accounts, ownProfile) {
   const index = accounts.filter(a => a.provider === provider).length;
   const fields = { mascot: { accessory: 'none', eyes: 'happy' } };
   if (isLaunchOnly(provider)) return account(provider, index, fields);
   let created;
+  const cliOnly = index ? { openWith: PROVIDERS[provider].cliTarget } : {};
+  if (provider === 'opencode' && !index) return account(provider, index, { ...fields, dataDir: opencodeDataDir() });
   if (provider === 'chatgpt') {
-    created = account(provider, index, { ...fields, dataDir: index ? '' : chatgptDataDir(), ...(index ? { openWith: PROVIDERS.chatgpt.cliTarget } : {}) });
+    created = account(provider, index, { ...fields, dataDir: index ? '' : chatgptDataDir(), ...cliOnly });
+  } else if (provider === 'opencode') {
+    created = account(provider, index, { ...fields, ...cliOnly });
   } else {
     ownProfile ??= accounts.some(a => a.provider === 'claude' && !usesOwnProfile(a));
     const dataDir = ownProfile ? freeClaudeProfile(accounts) : defaultClaudeDataDir();
@@ -86,7 +92,7 @@ async function discoverClaudeAccounts() {
 function migrate(config) {
   for (const a of config.accounts) {
     a.provider ||= 'claude';
-    a.openWith ||= PROVIDERS[a.provider].defaultTarget;
+    a.openWith ||= Object.hasOwn(PROVIDERS, a.provider) ? PROVIDERS[a.provider].defaultTarget : '';
     a.cliHome ??= '';
     a.planAnswer ??= null;
     a.model ??= '';

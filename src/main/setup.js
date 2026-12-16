@@ -9,6 +9,8 @@ const APPS = [
   { id: 'claude-cli', label: 'Claude Code CLI', provider: 'claude', found: () => which('claude'), download: 'https://code.claude.com/docs/en/setup', command: ['winget', 'install', 'Anthropic.ClaudeCode'] },
   { id: 'chatgpt-desktop', label: 'ChatGPT Desktop', provider: 'chatgpt', found: () => isInstalled('chatgpt'), download: PROVIDERS.chatgpt.download },
   { id: 'codex-cli', label: 'Codex CLI', provider: 'chatgpt', found: () => which('codex'), download: 'https://github.com/openai/codex', command: ['npm', 'i', '-g', '@openai/codex'] },
+  { id: 'opencode-desktop', label: 'OpenCode Desktop', provider: 'opencode', found: () => isInstalled('opencode'), download: PROVIDERS.opencode.download },
+  { id: 'opencode-cli', label: 'OpenCode CLI', provider: 'opencode', found: () => which('opencode'), download: 'https://opencode.ai/docs', command: ['npm', 'i', '-g', '@opencode/cli', '--allow-scripts=@opencode/cli'] },
   { id: 'git', label: 'Git', found: () => which('git'), download: 'https://git-scm.com/download/win', command: ['winget', 'install', '--id', 'Git.Git', '-e'] },
 ];
 
@@ -16,7 +18,7 @@ const runnable = app => app.command && which(app.command[0]) ? app.command : nul
 
 function appRows() {
   return APPS.map(app => ({
-    id: app.id, label: app.label, provider: app.provider, color: PROVIDERS[app.provider]?.color || 2, installed: Boolean(app.found()), download: app.download, command: runnable(app)?.join(' ') || null,
+    id: app.id, label: app.label, provider: app.provider, color: PROVIDERS[app.provider]?.color ?? 2, installed: Boolean(app.found()), download: app.download, command: runnable(app)?.join(' ') || null,
   }));
 }
 

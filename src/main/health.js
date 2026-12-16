@@ -2,7 +2,7 @@
 // The Health tab: for each account, whether Ultron's setup is in its CLI folder, when it last used it, and what failed.
 const { recentEvents } = require('../hub/files');
 const { recentLog, clean } = require('../hub/log');
-const { isLaunchOnly } = require('./targets');
+const { isAgent } = require('../hub/cli');
 const { setupOf } = require('./agents');
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -31,7 +31,7 @@ function health(accounts, skillUse) {
     ...logged.filter(e => e.event === 'hook.context' && e.ok).map(e => [e.account, Date.parse(e.at)]),
   ];
   const failures = logged.filter(e => e.ok === false);
-  const listed = accounts.filter(a => !isLaunchOnly(a.provider));
+  const listed = accounts.filter(a => isAgent(a.provider));
   return {
     accounts: listed.map(a => ({
       id: a.id,

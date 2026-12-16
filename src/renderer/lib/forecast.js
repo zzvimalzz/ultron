@@ -22,11 +22,12 @@ export const adviceFor = (id, project) => {
   return (project && advice?.projects[project]) || advice?.lengths[1] || { status: 'unknown' };
 };
 
-// Accounts a session can be handed to: their CLI is signed in as themselves.
-export const continueTargets = fromId => state.config.accounts.filter(a => {
+// Accounts a session can be handed to: their CLI is signed in as themselves. Only an agent's sessions can be read,
+// so there is nothing to hand over from any other account.
+export const continueTargets = fromId => (state.overview[fromId]?.agent ? state.config.accounts.filter(a => {
   const live = state.overview[a.id] || {};
   return a.id !== fromId && !live.launchOnly && live.signedIn && !['signin', 'other', 'missing'].includes(live.limitsNote);
-});
+}) : []);
 
 // This account's forecast windows, by their length in minutes.
 export const forecastOf = id => Object.fromEntries((state.forecast?.accounts.find(a => a.id === id)?.windows || []).map(w => [w.minutes, w]));

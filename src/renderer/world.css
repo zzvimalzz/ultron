@@ -1,0 +1,138 @@
+.world-stage {
+  position: relative; isolation: isolate; container-type: size;
+  height: clamp(370px, 66vh, 660px); overflow: hidden;
+  border: 1px solid #4b7568; border-radius: var(--r-lg); background: #18332d;
+  box-shadow: var(--shadow-2);
+}
+.world-landscape {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 65%, #739d72 0%, #487d60 34%, #254d40 64%, transparent 65%),
+    radial-gradient(ellipse at 68% 10%, #d8ab79 0%, #887c7d 21%, #40596e 43%, #263c53 68%);
+}
+.world-landscape::after {
+  content: ""; position: absolute; inset: 32% 0 0;
+  background: radial-gradient(circle, #d2e18d55 0 1px, transparent 1.6px) 0 0 / 17px 13px;
+  mask-image: radial-gradient(ellipse at center, #000, transparent 70%);
+}
+.world-landscape i { position: absolute; display: block; }
+.world-bank {
+  inset: 32% -3% -30%; border-radius: 50%; transform: rotate(-3deg);
+  background: radial-gradient(ellipse at 54% 31%, #94a471, #547e60 44%, #315b4e 72%);
+  box-shadow: inset 0 2px #cddcb443, 0 -8px 36px #233e4266;
+}
+.world-trail {
+  left: 1%; top: 44%; width: 95%; height: 42%; border: 13px solid #c9b78a92; border-top-color: #c9b78a42;
+  transform: rotate(7deg); border-radius: 48% 42% 50% 45%; opacity: .82;
+}
+.world-pond {
+  width: 24%; height: 28%; left: 12%; top: 35%; border-radius: 38% 55% 42% 59%; transform: rotate(-7deg);
+  background: radial-gradient(ellipse at 67% 25%, #99d8c4, #63a9a6 34%, #366e83 74%);
+  box-shadow: 0 0 0 5px #9eac7a, 0 0 0 9px #416b53, inset 0 4px 12px #1d5877;
+}
+.world-pond::after {
+  content: ""; position: absolute; inset: 22% 16%; border-radius: inherit;
+  background: repeating-linear-gradient(0deg, transparent 0 10px, #e3fff645 11px, transparent 13px 23px);
+  mask-image: radial-gradient(ellipse, #000, transparent 72%);
+}
+.world-plaza {
+  left: 35%; top: 48%; width: 33%; height: 34%; border: 4px solid #9a917b; border-radius: 42%;
+  background: repeating-linear-gradient(90deg, #6a756e55 0 1px, transparent 2px 16px),
+    repeating-linear-gradient(0deg, #6a756e66 0 1px, #c1b496 2px 12px);
+  box-shadow: 0 6px 0 #526b54, inset 0 0 16px #746b5d88;
+}
+.world-grove {
+  right: 7%; top: 27%; width: 23%; height: 28%;
+  background: radial-gradient(ellipse at 68% 65%, #759663 0 11%, #3e7358 13% 27%, transparent 29%),
+    radial-gradient(ellipse at 34% 53%, #7b9d68 0 15%, #3c6d5d 17% 31%, transparent 33%),
+    radial-gradient(ellipse at 54% 36%, #9aaa72 0 13%, #48785b 15% 30%, transparent 32%);
+  filter: drop-shadow(0 11px 8px #244a3c9e);
+}
+.world-pier {
+  left: 12%; top: 52%; width: 13%; height: 7%; border-radius: 4px; transform: rotate(-12deg);
+  background: repeating-linear-gradient(90deg, #7b684f 0 2px, #b49969 3px 9px);
+  border: 2px solid #685e48; box-shadow: 3px 5px #244c46a6;
+}
+.world-bench {
+  right: 16%; top: 67%; width: 46px; height: 13px; border-radius: 3px; transform: rotate(-12deg);
+  background: repeating-linear-gradient(#987451 0 3px, #c7a477 4px 7px); box-shadow: 0 4px #394c3b;
+}
+.world-bench::after {
+  content: ""; position: absolute; top: 100%; left: 6px; width: 34px; height: 7px;
+  border-inline: 3px solid #465248;
+}
+.world-flowers {
+  left: 14%; top: 71%; width: 4px; height: 4px; border-radius: 50%; background: #f0d685;
+  box-shadow: 7px 5px #f3c197, -5px 8px #c8d57b, 13px 15px #efda89, 24px 6px #f3c197,
+    63px 37px #e5a4a4, 71px 43px #f2daa0, 85px 36px #e5a4a4;
+}
+.world-lantern {
+  left: 68%; top: 34%; width: 5px; height: 56px; border-radius: 3px; background: #394b49;
+  box-shadow: 3px 3px #263e3a59;
+}
+.world-lantern::before {
+  content: ""; display: block; width: 14px; height: 18px; margin: -4px -4px; border-radius: 5px;
+  border: 3px solid #624b44; background: #ffe0a0; box-shadow: 0 0 20px 13px #ffd48e63;
+}
+.world-resident {
+  position: absolute; top: 0; left: 0; z-index: calc(10 + round(var(--y), 1));
+  display: grid; place-items: center; align-content: end; width: clamp(48px, 12cqw, 86px); height: 83px;
+  padding: 0; border: 0; border-radius: 12px; background: transparent; color: #fff; cursor: pointer;
+  transform: translate(calc(var(--x) * 1cqw - 50%), calc(var(--y) * 1cqh - 100%));
+  transition: transform var(--trip, 0ms) linear;
+}
+.world-resident:is(:focus-visible, :hover, [data-action="talk"]) { z-index: 120; }
+.world-resident:focus-visible { outline: 2px solid #fff0a3; outline-offset: 4px; }
+.world-sprite { position: relative; display: grid; place-items: end center; line-height: 0; }
+.world-sprite::before {
+  content: ""; position: absolute; bottom: 0; left: 16%; right: 16%; height: 13%;
+  border-radius: 50%; background: #133c388c; filter: blur(2px);
+}
+.world-sprite .mascot { position: relative; width: min(calc(clamp(45px, 10cqw, 72px) * var(--fit)), calc(67px * var(--aspect))); height: auto; }
+.world-name {
+  position: absolute; top: calc(100% + 3px); max-width: 130%; padding: 2px 6px;
+  color: #f9faf0; background: #193834ed; border-radius: 5px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; font-size: 11px;
+}
+.world-bubble {
+  position: absolute; left: 50%; bottom: 100%; translate: -50% 0;
+  width: max-content; max-width: clamp(88px, 22cqw, 155px); padding: 7px 10px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--resident) 55%, #fff0ce);
+  color: #283635; background: #fff7dd; box-shadow: 0 3px 9px #163b3d44;
+  font: 600 11px/1.35 var(--font); animation: world-bubble .22s ease-out both;
+}
+.world-bubble::after { content: ""; position: absolute; top: 100%; left: calc(50% - 5px); border: 5px solid transparent; border-top-color: #fff7dd; }
+.world-bubble[hidden] { display: none; }
+.world-empty { position: absolute; inset: auto 12px 13%; margin: 0; text-align: center; color: #fff7dd; }
+.world-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.world-resident { --turn: 0; }
+.world-resident[data-face="left"] { --turn: -1; }
+.world-resident[data-face="right"] { --turn: 1; }
+.world-resident .m-turn {
+  animation: none; --mascot-yaw: var(--turn); transition: --mascot-yaw .24s ease-out;
+}
+.world-resident[data-action="move"] .m-all { animation: world-run .36s ease-in-out infinite; }
+.world-resident[data-action="move"] .mascot-chatgpt .m-all { animation: world-trot .44s ease-in-out infinite; }
+.world-resident[data-action="move"] .mascot-grok .m-all { animation: world-roll .49s ease-in-out infinite; }
+.world-resident[data-action="move"] .mascot-gemini .m-all { animation: world-drift .65s ease-in-out infinite; }
+.world-resident[data-action="move"] .mascot-opencode .m-all { animation: world-shuffle .52s steps(3, end) infinite; }
+.world-resident[data-action="move"] .m-leg { animation: m-stomp .36s ease-in-out infinite; }
+.world-resident[data-action="move"] .m-leg:nth-child(even) { animation-delay: -.18s; }
+.world-resident[data-action="move"] .m-arm { animation: m-pump .36s ease-in-out infinite; }
+.world-resident[data-action="move"] .m-arm-r { animation-delay: -.18s; }
+.world-resident:is([data-action="talk"], [data-action="rest"]) .mascot .m-neutral { animation: none; opacity: 0; }
+.world-resident[data-action="talk"] .mascot .m-bright { opacity: 1; transform-box: fill-box; transform-origin: center; animation: world-chatter .28s ease-in-out 7; }
+.world-resident[data-action="listen"] .mascot .m-neutral { animation: none; opacity: 1; transform-box: fill-box; transform-origin: center; transform: scale(1.04, 1.15); }
+.world-resident:is([data-action="listen"], [data-action="rest"]) .mascot .m-bright { animation: none; opacity: 0; }
+.world-resident[data-action="rest"] .m-sleepy { opacity: 1; }
+.world-resident[data-action="rest"] .m-all { animation: world-breathe 2s ease-in-out infinite; }
+.world-stage.paused .mascot * { animation-play-state: paused !important; }
+@keyframes world-bubble { from { opacity: 0; transform: translateY(5px) scale(.95); } }
+@keyframes world-run { 50% { transform: translateY(-1.05px); } }
+@keyframes world-trot { 50% { transform: translateY(-.77px) rotate(calc(4deg * var(--turn))); } }
+@keyframes world-roll { 50% { transform: translateY(-.35px) rotate(calc(22deg * var(--turn))); } }
+@keyframes world-drift { 50% { transform: translateY(-1.5px) rotate(calc(6deg * var(--turn))); } }
+@keyframes world-shuffle { 50% { transform: translateY(-1.12px) skewX(calc(-7deg * var(--turn))); } }
+@keyframes world-breathe { 50% { transform: scale(1.03, .96); } }
+@keyframes world-chatter { 50% { transform: scaleY(1.14); } }

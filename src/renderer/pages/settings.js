@@ -18,6 +18,25 @@ let root;
 let info = { version: '', userData: '' };
 let syncInfo = { enabled: false, devices: [] };
 let syncBusy = false;
+let aboutTaps = 0;
+let lastAboutTap = 0;
+const WORLD_KEY = 'ultron.world';
+
+export function worldEnabled() { return localStorage.getItem(WORLD_KEY) === 'unlocked'; }
+
+function setWorldEnabled(enabled) {
+  if (enabled) localStorage.setItem(WORLD_KEY, 'unlocked');
+  else localStorage.removeItem(WORLD_KEY);
+  resetAboutTaps();
+  document.dispatchEvent(new Event('worldchange'));
+  render();
+  $('[data-about-icon]', root).focus({ preventScroll: true });
+}
+
+export function resetAboutTaps() {
+  aboutTaps = 0;
+  lastAboutTap = 0;
+}
 
 const UPDATE_TEXT = {
   dev: 'Updates only run in the installed app',
@@ -126,7 +145,8 @@ export function render() {
         row('Ultron data', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-data' })),
         row('Activity log', button('Open folder', { icon: ICONS.folder, attrs: 'data-open-log' })),
       ])}
-      ${group('About', [`<div class="about"><span class="brand-mark lg">${brandSVG(30)}</span><span>Ultron ${esc(info.version)}</span></div>`,
+      ${group('About', [`<div class="about"><button type="button" class="brand-mark lg" data-about-icon aria-label="Ultron About icon">${brandSVG(30)}</button><span>Ultron ${esc(info.version)}</span></div>`,
+        ...(worldEnabled() ? [row('World', toggle('world', true, 'World'))] : []),
         row('Updates', `<span data-update>${updateButton()}</span>`)])}
     </div>`;
 }
@@ -144,6 +164,20 @@ export async function load() {
 
 export function mount(el) {
   root = el;
+  root.addEventListener('click', event => {
+    if (!event.target.closest('[data-about-icon]')) { resetAboutTaps(); return; }
+    if (worldEnabled()) return;
+    const now = performance.now();
+    if (now - lastAboutTap > 1600) resetAboutTaps();
+    lastAboutTap = now;
+    aboutTaps += 1;
+    if (aboutTaps === 8) toast('3 taps more unlocks world');
+    if (aboutTaps === 10) {
+      setWorldEnabled(true);
+      toast('World unlocked');
+    }
+  });
+  onToggle(root, 'world', () => setWorldEnabled(false));
   on(root, 'change', '#sName', input => saveConfig({ userName: input.value.trim() }));
   onSegment(root, 'theme', async v => { await saveConfig({ theme: v }); document.dispatchEvent(new Event('themechange')); render(); });
   onToggle(root, 'minimize', async value => { await saveConfig({ closeOnLaunch: value }); render(); });
