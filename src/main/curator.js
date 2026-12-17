@@ -6,7 +6,7 @@ const os = require('os');
 const path = require('path');
 const { CLIS, spawnCli, which, cliEnv, killTree } = require('../hub/cli');
 const memory = require('../hub/memory');
-const { HUB_DIR, appendEvent, readJson, writeJson } = require('../hub/files');
+const { HUB_DIR, appendEvent, readJson, readText, writeJson } = require('../hub/files');
 const { log, timed } = require('../hub/log');
 const { condense } = require('./usage/transcript');
 
@@ -96,7 +96,7 @@ function runModel(account, model, prompt) {
   });
 }
 
-const read = (vault, file) => { try { return fs.readFileSync(path.join(vault, file), 'utf8'); } catch { return ''; } };
+const read = (vault, file) => readText(path.join(vault, file));
 
 function sessionPrompt(vault, session, transcript) {
   const project = memory.projectFor(vault, session.cwd);

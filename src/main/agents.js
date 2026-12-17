@@ -2,7 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { NODE_LAUNCHER, unpacked, writeJson } = require('../hub/files');
+const { NODE_LAUNCHER, unpacked, readText, writeJson } = require('../hub/files');
 const { CLIS, isAgent, homeOf } = require('../hub/cli');
 const { log } = require('../hub/log');
 const { resolveDataDir } = require('./profiles');
@@ -27,7 +27,6 @@ function agentHomes(accounts) {
   return [...homes.values()].filter(h => fs.existsSync(h.home));
 }
 
-const readText = file => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 const readJsonFile = file => JSON.parse(readText(file) || '{}');
 
 // Sets the hub in a JSON config's mcpServers, or takes it out when there is no entry.
