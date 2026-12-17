@@ -1,6 +1,7 @@
 import { $, esc, cssVar } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { heatGrid, stackedBars } from '../lib/charts.js';
+import { colorHex } from '../lib/mascots.js';
 import { ICONS, onPage, onSegment, options, pager, paginate, segmented, skeleton, tip, tipRows, toast } from '../lib/ui.js';
 import { api, state } from '../lib/state.js';
 
@@ -17,11 +18,14 @@ let root;
 let loading = false;
 let requestId = 0;
 
+// The first eight colours have a theme-tuned variable; the rest of the palette is used as it is.
+const seriesColor = slot => cssVar(`--s${slot}`) || colorHex(slot);
+
 // Account tabs come from config and all-time data, so they never change with the range.
 function accountOptions() {
-  if (state.usageData?.scope === 'all') return state.usageData.accounts.map(a => ({ id: a.id, name: a.name, color: cssVar(a.color ? `--s${a.color}` : '--text-3') }));
+  if (state.usageData?.scope === 'all') return state.usageData.accounts.map(a => ({ id: a.id, name: a.name, color: a.color ? seriesColor(a.color) : cssVar('--text-3') }));
   const has = state.usageData ? state.usageData.lastActivity : {};
-  const list = state.config.accounts.map(a => ({ id: a.id, name: a.name, color: cssVar(`--s${a.color}`) }));
+  const list = state.config.accounts.map(a => ({ id: a.id, name: a.name, color: seriesColor(a.color) }));
   if (has.other) list.push({ ...OTHER, color: cssVar('--text-3') });
   return list;
 }

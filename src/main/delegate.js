@@ -140,8 +140,10 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
 
   // The chat that asked is found as soon as a job is seen, not when it starts: that may be much later (approval, a deferral, a busy
   // session), when the chat is idle and no longer among the sessions Ultron lists.
+  // The transcript names the asking chat within seconds, so a job already bound is only looked at again while it is that new;
+  // one with no chat yet is looked for as long as it can still run.
   function bindAskers(records) {
-    const unbound = records.filter(r => !r.askerExact);
+    const unbound = records.filter(r => !r.askerExact && (Date.now() - r.createdAt < ASKER_GRACE_MS || (!r.askerSession && store.ACTIVE.includes(r.state))));
     const sessions = unbound.length ? sessionsOf() : [];
     for (const r of unbound) {
       const source = r.continues && store.get(r.continues);
