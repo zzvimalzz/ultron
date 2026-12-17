@@ -1108,3 +1108,18 @@ runnable('a job goes on while Ultron is closed, and is picked up when it opens a
   runner.tick();
   assert.deepStrictEqual([store.get(lost.id).state, store.get(lost.id).error], ['failed', 'It stopped before it finished']);
 });
+
+test('an asking chat is looked for only while a job is new or still has none', () => {
+  let scans = 0;
+  const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => { scans += 1; return []; }, repliesOf: () => ({}), isAllowed: () => false });
+  const old = Date.now() - 60_000;
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped', createdAt: old }));
+  const make = fields => { const r = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Look', folder: project }); store.update(r.id, () => fields); return r.id; };
+  const ids = [make({ state: 'done', createdAt: old, askerSession: 'a1' }), make({ state: 'done', createdAt: old }), make({ state: 'stopped', createdAt: old, askerSession: 'a1' })];
+  runner.tick();
+  assert.strictEqual(scans, 0, 'finished jobs are not rescanned, bound or not');
+  const waiting = make({ state: 'queued', createdAt: old, approval: 'pending' });
+  runner.tick();
+  assert.strictEqual(scans, 1, 'a job that can still run and has no chat is looked for');
+  for (const id of [...ids, waiting]) store.update(id, () => ({ state: 'stopped' }));
+});
