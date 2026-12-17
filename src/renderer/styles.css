@@ -126,7 +126,6 @@ button, input { -webkit-app-region: no-drag; }
 .nav-item { position: relative; z-index: 1; display: flex; align-items: center; gap: var(--sp-3); height: 36px; padding: 0 10px; border: 0; background: transparent; border-radius: var(--r-sm); color: var(--text-2); cursor: pointer; transition: background var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out); text-align: left; }
 .nav-item svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .nav-item span { flex: 1; }
-.nav-item[hidden] { display: none; }
 .nav-item kbd { font: var(--fs-caption) var(--font); color: var(--text-3); opacity: 0; transition: opacity var(--dur-1); }
 .nav-item:hover { background: var(--hover); color: var(--text); }
 .nav-item:hover kbd { opacity: 1; }
@@ -239,44 +238,11 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 .mascot-grok { --idle: 9s; }
 .mascot-gemini { --idle: 11s; }
 .mascot-opencode { --idle: 16s; }
-.mascot-opencode { --front-half: 4.2px; --depth: 2.8px; }
-.mascot .m-turn {
-  --turn-angle: calc(77deg * var(--mascot-yaw));
-  --turn-sin: sin(var(--turn-angle)); --turn-cos: cos(var(--turn-angle));
-  --turn-dir: sign(var(--turn-sin));
-  --profile: clamp(0, calc((abs(var(--turn-sin)) - .63) * 3), 1);
-}
 .mascot-claude .m-turn { animation: m-yaw var(--idle) ease-in-out infinite var(--phase, 0s); }
-/* Front and side project from the same hinge, so the visible side takes over as the front foreshortens. */
-.mascot :is(.m-box-front, .m-box-side, .m-profile) { transform-box: view-box; transform-origin: 8px 0; }
-.mascot .m-box-front { transform: translateX(calc(var(--depth) * var(--turn-sin))) scaleX(var(--turn-cos)); }
-.mascot .m-box-side {
-  transform: translateX(calc(var(--depth) * var(--turn-sin) - var(--turn-dir) * var(--front-half) * var(--turn-cos)))
-    skewY(calc(6deg * var(--turn-dir))) scaleX(var(--turn-sin));
-}
-.mascot .m-box-front .m-arm, .mascot .m-box-front .m-legs { opacity: var(--turn-cos); }
-.mascot :is(.m-screen-plane, .m-chest-plane, .m-face-plane) { transform-box: fill-box; transform-origin: center; }
 .mascot-claude .m-face-plane { translate: calc(1px * var(--mascot-yaw)) 0; }
 .mascot-claude .m-lens-light { translate: calc(.7px * var(--mascot-yaw)) 0; }
-:is(.mascot-grok, .mascot-gemini) .m-face-plane {
-  transform: translateX(calc(3.6px * var(--turn-sin))) scaleX(var(--turn-cos));
-  opacity: calc(1 - var(--profile));
-}
-.mascot .m-profile { transform: scaleX(var(--turn-dir)); opacity: var(--profile); }
-.mascot-gemini .m-flow { translate: calc(2px * var(--turn-sin)) 0; }
-.mascot-chatgpt .m-turn { --side-screen: clamp(0, calc((abs(var(--turn-sin)) - .48) * 2.7), 1); }
-.mascot-chatgpt .m-screen-plane {
-  transform: translateX(calc(-1.06px + 3.78px * var(--turn-sin))) skewY(calc(5deg * var(--turn-sin))) scaleX(calc(.54 + .46 * var(--turn-cos)));
-  opacity: calc(1 - var(--side-screen));
-}
-.mascot-chatgpt .m-terminal-side-left { opacity: calc(var(--side-screen) * max(0, -1 * var(--turn-dir))); }
-.mascot-chatgpt .m-terminal-side-right { opacity: calc(var(--side-screen) * max(0, var(--turn-dir))); }
-.mascot-chatgpt .m-chest-plane { transform: translateX(calc(-.72px + 1.65px * var(--turn-sin))) scaleX(calc(.52 + .48 * var(--turn-cos))); }
-.mascot-chatgpt :is(.m-arm, .m-leg) { translate: calc(1.1px * var(--turn-sin)) 0; }
-.mascot-chatgpt .m-arm-l, .mascot-chatgpt .m-leg:first-child { opacity: clamp(0, calc(1 + 1.6 * var(--turn-sin)), 1); }
-.mascot-chatgpt .m-arm-r, .mascot-chatgpt .m-leg:nth-child(2) { opacity: clamp(0, calc(1 - 1.6 * var(--turn-sin)), 1); }
-.mascot .m-side-left { --side: max(0, var(--mascot-yaw)); opacity: var(--side); }
-.mascot .m-side-right { --side: max(0, -1 * var(--mascot-yaw)); opacity: var(--side); }
+.mascot-chatgpt .m-screen-plane { transform: translateX(-1.06px); }
+.mascot-chatgpt .m-chest-plane { transform: translateX(-.72px); }
 .mascot .m-accessory { transform-box: fill-box; transform-origin: center bottom; translate: calc(.52px * var(--mascot-yaw)) 0; animation: m-perch var(--idle) ease-in-out infinite var(--phase, 0s); }
 .mascot :is(.m-bright, .m-sleepy) { opacity: 0; }
 .mascot .m-neutral { animation: m-neutral var(--idle) infinite var(--phase, 0s); }
@@ -403,12 +369,12 @@ h2 { font: 600 var(--fs-title)/var(--lh-title) var(--font); margin: 0; }
 :is(.acct.working, .gnode.working, .live-card.working, .dg-m.working, .dg-mate.working) .mascot-opencode :is(.m-face, .m-hands) { animation: none; }
 :is(.acct.working, .gnode.working, .live-card.working, .dg-m.working, .dg-mate.working) .mascot-opencode .m-eyes { animation: m-scan 1s ease-in-out infinite var(--phase, 0s); }
 @keyframes m-terminal-work { 28% { transform: translateY(-.62px); } 55% { transform: translateY(0); } }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot .m-arm-r { animation: m-wave .5s ease-in-out 2; }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot-gemini .m-torso { animation: m-jelly .5s ease-in-out 2; }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot-grok .m-torso { animation: m-roll .55s ease-in-out 2; }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot-opencode .m-face { animation: m-pop 1s ease-in-out; }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot .m-neutral { animation: none; opacity: 0; }
-:is(.acct, .gnode.account, .preview, .world-resident):is(:hover, :focus-visible) .mascot .m-bright { animation: none; opacity: 1; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot .m-arm-r { animation: m-wave .5s ease-in-out 2; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot-gemini .m-torso { animation: m-jelly .5s ease-in-out 2; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot-grok .m-torso { animation: m-roll .55s ease-in-out 2; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot-opencode .m-face { animation: m-pop 1s ease-in-out; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot .m-neutral { animation: none; opacity: 0; }
+:is(.acct, .gnode.account, .preview):is(:hover, :focus-visible) .mascot .m-bright { animation: none; opacity: 1; }
 @keyframes m-pop { 30%, 70% { transform: translateY(-2.1px); } }
 @keyframes m-wave { 0%, 100% { transform: translateY(-1px) rotate(-20deg); } 50% { transform: translateY(-1.3px) rotate(14deg); } }
 .acct.paused .mascot * { animation: none; }
@@ -702,8 +668,6 @@ details.adv .field { margin-top: var(--sp-3); }
 .skill-form { gap: var(--sp-4); }
 .skill-text { max-height: 360px; overflow: auto; margin: var(--sp-3) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: var(--fs-caption)/1.6 var(--font-mono); color: var(--text-2); }
 .about { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) 0 var(--sp-4); font-weight: 600; }
-.about button { border: 0; padding: 0; cursor: pointer; }
-.about button:active { transform: scale(.92); }
 
 @media (max-width: 1080px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
