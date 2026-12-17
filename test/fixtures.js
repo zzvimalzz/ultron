@@ -24,7 +24,8 @@ function claudeTurn({ sessionId, cwd, t, model, id, input = 10, cacheWrite = 100
   ];
 }
 
-function codexRollout({ sessionId, cwd, start, turns, model = 'gpt-6-luna', originator = 'codex_cli_rs' }) {
+// A turn is one reply; `at` puts each at a time of its own, else they follow `start` a minute apart.
+function codexRollout({ sessionId, cwd, start, turns, at, model = 'gpt-6-luna', originator = 'codex_cli_rs' }) {
   const lines = [
     { timestamp: iso(start), type: 'session_meta', payload: { id: sessionId, cwd, originator } },
     { timestamp: iso(start), type: 'turn_context', payload: { model, cwd } },
@@ -34,7 +35,7 @@ function codexRollout({ sessionId, cwd, start, turns, model = 'gpt-6-luna', orig
     total.input_tokens += turn.input;
     total.cached_input_tokens += turn.cached;
     total.output_tokens += turn.output;
-    const t = start + (i + 1) * 60000;
+    const t = at ? at[i] : start + (i + 1) * 60000;
     lines.push({ timestamp: iso(t), ordinal: lines.length, type: 'response_item', payload: { type: 'message' } });
     lines.push({ timestamp: iso(t), ordinal: lines.length, type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { ...total } } } });
   });
@@ -83,10 +84,15 @@ function writeDelegationFixture(home, { from, to, folder = path.join(home, 'work
   const at = minutes => now - (30 - minutes) * 60000;
   const transcripts = path.join(home, '.claude', 'projects', 'delegation');
   fs.mkdirSync(transcripts, { recursive: true });
-  const replies = { asker: [3, 8, 11], 'session-main': [3, 8, 11], 'session-side': [9, 10] };
-  for (const [sessionId, minutes] of Object.entries(replies)) {
-    const turns = minutes.flatMap(minute => claudeTurn({ sessionId, cwd: folder, t: at(minute), model: 'claude-opus-5-5', id: `${sessionId}-${minute}` }));
-    fs.writeFileSync(path.join(transcripts, `${sessionId}.jsonl`), jsonl(turns));
+  const asked = [3, 8, 11].flatMap(minute => claudeTurn({ sessionId: 'asker', cwd: folder, t: at(minute), model: 'claude-opus-5-5', id: `asker-${minute}` }));
+  fs.writeFileSync(path.join(transcripts, 'asker.jsonl'), jsonl(asked));
+  // The delegate is ChatGPT, so its two sessions are Codex rollouts.
+  const day = new Date(now);
+  const sessions = path.join(home, '.codex', 'sessions', String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+  fs.mkdirSync(sessions, { recursive: true });
+  for (const [sessionId, minutes] of Object.entries({ 'session-main': [3, 8, 11], 'session-side': [9, 10] })) {
+    const rollout = codexRollout({ sessionId, cwd: folder, start: at(minutes[0]) - 1000, at: minutes.map(at), turns: minutes.map(() => ({ input: 5000, cached: 4000, output: 300 })) });
+    fs.writeFileSync(path.join(sessions, `rollout-${sessionId}.jsonl`), jsonl(rollout));
   }
   const job = (id, kind, title, start, end, extra, thread) => fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({
     id, createdAt: at(start), startedAt: at(start), endedAt: at(end), runs: [[at(start), at(end)]], from: { agent: from, session: 'asker' }, to, kind, title, folder,

@@ -20,6 +20,9 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
 
+// An empty string for a file that isn't there or can't be read.
+const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+
 function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
@@ -53,4 +56,4 @@ function tailJson(file, bytes) {
 
 const recentEvents = since => tailJson(EVENTS_FILE, 256 * 1024).filter(e => e.t >= since);
 
-module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, AVAILABILITY_FILE, EVENTS_FILE, readJson, writeJson, appendEvent, tailJson, recentEvents };
+module.exports = { HUB_DIR, MEMORY_DIR, NODE_LAUNCHER, unpacked, CREW_FILE, SESSIONS_FILE, AVAILABILITY_FILE, EVENTS_FILE, readJson, readText, writeJson, appendEvent, tailJson, recentEvents };

@@ -96,7 +96,7 @@ function createDetection({ store, version, onChange, onReset }) {
 
   const tierOf = account => {
     const found = results.get(account.id);
-    return found && found.tier !== 'unknown' ? found.tier : account.plan?.tier || 'unknown';
+    return found?.tier && found.tier !== 'unknown' ? found.tier : account.plan?.tier || 'unknown';
   };
 
   return {

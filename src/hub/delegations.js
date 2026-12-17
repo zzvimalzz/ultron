@@ -140,9 +140,10 @@ function update(id, change) {
 
 const post = (record, from, type, text, images = []) => ({ thread: [...record.thread, { t: Date.now(), from, type, text, ...(images.length && { images }) }] });
 
-// A follow-up for the delegate: the same session carries on, so only the new message is sent.
+// A follow-up for the delegate: the same session carries on, so only the new message is sent. The job has not ended again
+// yet, and the user is told when it does.
 function reply(id, text, images) {
-  return update(id, r => ({ ...post(r, 'caller', 'reply', text, images), state: 'queued', error: '', told: false, stop: false }));
+  return update(id, r => ({ ...post(r, 'caller', 'reply', text, images), state: 'queued', error: '', told: false, stop: false, finishNotified: false, endedAt: undefined }));
 }
 
 // The delegate has a question and waits for it. `audience` is who it thinks should answer: the asker or the person.

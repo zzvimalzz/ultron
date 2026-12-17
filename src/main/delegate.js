@@ -11,7 +11,7 @@ const { CLIS, which, cliEnv, killTree, signedIn } = require('../hub/cli');
 const { SERVER } = require('./agents');
 const store = require('../hub/delegations');
 const { log } = require('../hub/log');
-const { HUB_DIR, readJson, unpacked } = require('../hub/files');
+const { HUB_DIR, readJson, readText, unpacked } = require('../hub/files');
 const { runFiles } = require('../hub/job-host');
 const { isFolder } = require('./folders');
 const { needsOwnHome } = require('./limits');
@@ -82,7 +82,6 @@ const HEADLESS = {
 };
 
 const firstLine = text => String(text || '').trim().split('\n')[0].slice(0, 160);
-const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 const answerFile = id => path.join(runDir(id), 'answer.txt');
 const beating = file => { try { return Date.now() - fs.statSync(file).mtimeMs < STALE_MS; } catch { return false; } };
 const isAlive = pid => { try { return Boolean(pid) && process.kill(pid, 0); } catch { return false; } };
@@ -211,7 +210,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     // A first start carries on in the session this account already has for the asker, with a full brief; a follow-up sends only the new message.
     const inherited = !record.sessionId && carried;
     const resume = followUp || Boolean(inherited);
-    const sessionId = record.sessionId || inherited|| (account.provider === 'claude' ? crypto.randomUUID() : null);
+    const sessionId = record.sessionId || inherited || (account.provider === 'claude' ? crypto.randomUUID() : null);
     const args = [...spec.args({ id: record.id, sessionId, resume, out, mcpFile, cwd, write: store.KINDS[record.kind].write }),
       ...(record.model ? cli.modelArgs(record.model) : []), ...(record.effort ? cli.effortArgs(record.effort) : [])];
     if (images.length) args.push(...images.map(image => `--image=${image}`), '--');

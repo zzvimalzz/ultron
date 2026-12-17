@@ -1123,3 +1123,92 @@ test('an asking chat is looked for only while a job is new or still has none', (
   assert.strictEqual(scans, 1, 'a job that can still run and has no chat is looked for');
   for (const id of [...ids, waiting]) store.update(id, () => ({ state: 'stopped' }));
 });
+
+test('reference images are checked, only a ChatGPT delegate takes them, and each message carries its own', () => {
+  const pictures = path.join(home, 'pictures');
+  fs.mkdirSync(pictures, { recursive: true });
+  fs.writeFileSync(path.join(pictures, 'logo.png'), 'x');
+  fs.writeFileSync(path.join(pictures, 'empty.png'), '');
+  fs.writeFileSync(path.join(pictures, 'notes.txt'), 'x');
+  const logo = path.join(pictures, 'logo.png');
+  assert.deepStrictEqual(store.referenceImages(['logo.png'], 'chatgpt', pictures), [logo], 'a path is relative to the job folder');
+  assert.deepStrictEqual(store.referenceImages([], 'claude', pictures), [], 'no images ask nothing of the delegate');
+  assert.throws(() => store.referenceImages(['logo.png'], 'claude', pictures), /require a ChatGPT delegate/);
+  assert.throws(() => store.referenceImages(['notes.txt'], 'chatgpt', pictures), /PNG, JPEG, or WebP/);
+  assert.throws(() => store.referenceImages(['empty.png'], 'chatgpt', pictures), /between 1 byte and 12 MiB/);
+  assert.throws(() => store.referenceImages(['gone.png'], 'chatgpt', pictures), /must exist/);
+  assert.throws(() => store.referenceImages(Array(store.MAX_IMAGES + 1).fill('logo.png'), 'chatgpt', pictures), /up to 4 image paths/);
+  const job = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Look', folder: project, images: [logo] });
+  assert.deepStrictEqual(store.get(job.id).thread[0].images, [logo]);
+  assert.strictEqual('images' in store.reply(job.id, 'And now?').thread.at(-1), false, 'a message with none carries none');
+  assert.deepStrictEqual(store.reply(job.id, 'Like this', [logo]).thread.at(-1).images, [logo]);
+  store.update(job.id, () => ({ state: 'stopped' }));
+});
+
+test('a finished plan continues as an implement job in the same chat, and its approval is never remembered', () => {
+  const { repo } = makeRepo('plan-repo');
+  const from = { agent: 'c1', provider: 'claude', cwd: repo };
+  const plan = store.create({ from, to: 'c2', kind: 'plan', task: 'Plan it', folder: repo });
+  assert.throws(() => store.implementPlan(plan.id), /completed Plan/, 'not before it is done');
+  store.update(plan.id, () => ({ state: 'done', sessionId: 's1', askerSession: 'a1' }));
+  const next = store.implementPlan(plan.id);
+  assert.deepStrictEqual([next.kind, next.to, next.continues, next.after, next.approval, next.folder], ['implement', 'c2', plan.id, [plan.id], 'pending', repo]);
+  assert.strictEqual(store.implementPlan(plan.id).id, next.id, 'asked twice, started once');
+  assert.match(store.briefOf(next, 'Claude 1', []), /Continue the approved plan in this chat/);
+  assert.strictEqual(store.previousSession(store.list(), next, 'a1'), 's1', 'it resumes the plan\'s session');
+
+  const loose = store.create({ from, to: 'c2', kind: 'plan', task: 'Plan too', folder: project });
+  store.update(loose.id, () => ({ state: 'done', sessionId: 's2' }));
+  assert.throws(() => store.implementPlan(loose.id), /repository folder/, 'a plan outside a repository needs one named');
+  assert.strictEqual(store.implementPlan(loose.id, { folder: repo }).folder, repo);
+  store.update(loose.id, () => ({ askerFolder: repo }));
+  assert.throws(() => store.implementPlan(store.create({ from, to: 'c2', kind: 'review', task: 'x', folder: repo }).id), /completed Plan/, 'only a plan continues');
+
+  const remembered = [];
+  const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => [], repliesOf: () => ({}), isAllowed: () => true, remember: job => remembered.push(job.id) });
+  runner.tick();
+  assert.strictEqual(store.get(next.id).approval, 'pending', 'a standing approval does not cover a continuation');
+  runner.approve(next.id, 'always');
+  assert.deepStrictEqual([store.get(next.id).approval, remembered], ['allowed', []]);
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+});
+
+test('the asking chat is the one whose transcript shows the job was started, else a guess from account and folder', () => {
+  const chat = (id, extra = {}) => ({ id, provider: 'claude', account: 'c1', cwd: project, started: 1, lastActivity: Date.now(), ...extra });
+  const from = { agent: 'c1', provider: 'claude', cwd: project };
+  const elsewhere = path.join(home, 'elsewhere');
+  fs.mkdirSync(elsewhere, { recursive: true });
+  const make = fields => store.create({ from, to: 'c2', kind: 'implement', task: 'Change it', folder: project, ...fields });
+  const job = make({ awaitAsker: true, inferredFolder: true, group: 'g-aaaaaa' });
+  const exact = sessions => store.exactCallerOf(sessions, job)?.id;
+  assert.strictEqual(exact([chat('a1', { delegatedJobs: [job.id] }), chat('a2')]), 'a1');
+  assert.strictEqual(exact([chat('a1', { delegatedJobs: ['g-aaaaaa'] })]), 'a1', 'a team is named by its id');
+  assert.strictEqual(exact([chat('a1', { delegatedJobs: [job.id] }), chat('a2', { delegatedJobs: [job.id] })]), undefined, 'two chats claiming it prove nothing');
+  assert.strictEqual(exact([chat('a1', { delegatedJobs: [job.id], provider: 'chatgpt' })]), undefined, 'another provider');
+  assert.strictEqual(exact([chat('a1', { delegatedJobs: [job.id], delegation: 'd-000000' })]), undefined, 'a delegate is not an asker');
+
+  let sessions = [chat('a9', { cwd: elsewhere })];
+  const runner = createDelegate({ accounts: () => [], onChange: () => {}, notify: () => {}, sessionsOf: () => sessions, repliesOf: () => ({}), isAllowed: () => false });
+  runner.tick();
+  assert.strictEqual(store.get(job.id).askerSession, undefined, 'a new job waits for its transcript to name the chat');
+  sessions = [chat('a1', { cwd: elsewhere, delegatedJobs: [job.id] })];
+  runner.tick();
+  const bound = store.get(job.id);
+  assert.deepStrictEqual([bound.askerSession, bound.askerExact, bound.askerFolder, bound.folder], ['a1', true, elsewhere, elsewhere], 'a job with no folder of its own takes the chat\'s');
+
+  const guessed = make({});
+  store.update(guessed.id, () => ({ createdAt: Date.now() - 20_000 }));
+  sessions = [chat('a3')];
+  runner.tick();
+  assert.deepStrictEqual([store.get(guessed.id).askerSession, store.get(guessed.id).askerExact], ['a3', false], 'after the wait, the account\'s newest chat in the folder');
+  for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
+});
+
+test('a follow-up is a job that has not ended and whose end is announced again', () => {
+  const job = store.create({ from: { agent: 'c1', provider: 'claude', cwd: project }, to: 'c2', kind: 'review', task: 'Look', folder: project });
+  store.update(job.id, () => ({ state: 'done', sessionId: 's1', endedAt: Date.now(), finishNotified: true, told: true }));
+  const again = store.reply(job.id, 'One more thing');
+  assert.deepStrictEqual([again.state, again.endedAt, again.finishNotified, again.told], ['queued', undefined, false, false]);
+  assert.strictEqual('endedAt' in store.get(job.id), false, 'the saved record has no end either');
+  store.update(job.id, () => ({ state: 'stopped' }));
+});
