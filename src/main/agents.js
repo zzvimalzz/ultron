@@ -130,32 +130,34 @@ function setDesktopServer(account, entry) {
   if (fs.existsSync(file)) setJsonServer(file, entry);
 }
 
+// One account's unreadable config file must not leave the others unconnected.
+const attempt = (event, step) => { try { step(); } catch (err) { log(event, { ok: false }, err); } };
+
 function connectAgents(accounts, vault) {
   writeNodeLauncher();
   for (const account of accounts) {
     const sole = accounts.filter(a => a.dataDir === account.dataDir).length === 1;
-    setDesktopServer(account, serverEntry('claude', sole && account.id));
+    attempt('agents.connect', () => setDesktopServer(account, serverEntry('claude', sole && account.id)));
   }
   for (const { provider, home, account } of agentHomes(accounts)) {
-    SET_SERVER[provider](home, serverEntry(provider, account));
-    setMemoryBlock(home, provider, vault);
-    setBlock(home, provider, 'skills', SKILLS_NOTE);
-    if (provider === 'claude') setContextHook(home);
-    skills.sync(home);
+    attempt('agents.connect', () => SET_SERVER[provider](home, serverEntry(provider, account)));
+    attempt('agents.connect', () => setMemoryBlock(home, provider, vault));
+    attempt('agents.connect', () => setBlock(home, provider, 'skills', SKILLS_NOTE));
+    if (provider === 'claude') attempt('agents.connect', () => setContextHook(home));
+    attempt('agents.connect', () => skills.sync(home));
   }
 }
 
 // For the uninstaller: takes out what connectAgents added. The memory vault and the user's own skills stay.
 function disconnectAgents(accounts) {
-  const attempt = step => { try { step(); } catch (err) { log('agents.remove', { ok: false }, err); } };
-  attempt(() => fs.rmSync(NODE_LAUNCHER, { force: true }));
-  for (const account of accounts) attempt(() => setDesktopServer(account, null));
+  attempt('agents.remove', () => fs.rmSync(NODE_LAUNCHER, { force: true }));
+  for (const account of accounts) attempt('agents.remove', () => setDesktopServer(account, null));
   for (const { provider, home } of agentHomes(accounts)) {
-    attempt(() => SET_SERVER[provider](home, null));
-    attempt(() => setMemoryBlock(home, provider, null));
-    attempt(() => setBlock(home, provider, 'skills'));
-    if (provider === 'claude') attempt(() => setContextHook(home, false));
-    attempt(() => skills.clear(home));
+    attempt('agents.remove', () => SET_SERVER[provider](home, null));
+    attempt('agents.remove', () => setMemoryBlock(home, provider, null));
+    attempt('agents.remove', () => setBlock(home, provider, 'skills'));
+    if (provider === 'claude') attempt('agents.remove', () => setContextHook(home, false));
+    attempt('agents.remove', () => skills.clear(home));
   }
 }
 

@@ -272,3 +272,13 @@ test('the SessionStart hook is merged beside other hooks, once', () => {
   assert.match(settings.hooks.SessionStart[1].hooks[0].command, /ultron-node\.cmd" ".*context-hook\.js"$/);
   assert.strictEqual(settings.hooks.Stop.length, 1);
 });
+
+test('a vault with no projects folder gives its memory to a repository with a remote', () => {
+  const vault = dir('bare');
+  fs.writeFileSync(path.join(vault, 'MEMORY.md'), '# Mine\n');
+  const repo = dir('repo');
+  childProcess.execFileSync('git', ['init', '-q'], { cwd: repo });
+  childProcess.execFileSync('git', ['remote', 'add', 'origin', 'https://example.com/demo.git'], { cwd: repo });
+  assert.strictEqual(memory.projectFor(vault, repo), null);
+  assert.match(memory.context(vault, repo), /# Mine/);
+});

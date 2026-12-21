@@ -55,3 +55,12 @@ test('connecting sets every agent up, and uninstalling leaves only what was ther
   assert.ok(!fs.existsSync(at('.claude', 'skills', 'kiss')) && !fs.existsSync(at('second', 'CLAUDE.md')));
   assert.strictEqual(setupOf(accounts[2]).hub, false);
 });
+
+test('one agent folder with an unreadable config does not stop the others being connected', () => {
+  write(at('.claude.json'), '{ not json');
+  connectAgents(accounts, at('vault'));
+  assert.strictEqual(read(at('.claude.json')), '{ not json', 'what it could not read is left as it was');
+  assert.deepStrictEqual([setupOf(accounts[1]).hub, setupOf(accounts[2]).hub], [true, true]);
+  assert.match(read(at('.claude', 'CLAUDE.md')), /use the `kiss` and `repo-structure` skills/);
+  disconnectAgents(accounts);
+});

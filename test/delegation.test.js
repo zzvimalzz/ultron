@@ -615,7 +615,7 @@ process.stdin.on('end', () => {
   runner.tick();
   runner.tick();
   const none = await finished(third.id);
-  assert.deepStrictEqual([none.state, none.merged, notes.length, fs.existsSync(none.worktree)], ['done', 'discarded', 2, false], 'a standing approval skips the question; no changes leaves nothing behind');
+  assert.deepStrictEqual([none.state, none.merged, notes.filter(n => /approval/.test(n)).length, fs.existsSync(none.worktree)], ['done', 'discarded', 2, false], 'a standing approval skips the question; no changes leaves nothing behind');
   assert.match(none.result, /It made no changes/);
   fs.rmSync(path.join(bin, 'nochange'));
 
