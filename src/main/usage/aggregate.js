@@ -72,13 +72,16 @@ const sourceList = totals => largestFirst([...totals].map(([name, total]) => ({ 
 
 // Responses by hour for the last week and by day for the last year; `add` takes a time and how many responses fell on it.
 function createRhythm(now, previous) {
-  const weekStart = startOfDay(now) - 6 * DAY;
+  // Calendar days, not 6 x 24 h: across a clock change that would not be a midnight, and the first day would index -1.
+  const sixDaysAgo = new Date(now);
+  sixDaysAgo.setDate(sixDaysAgo.getDate() - 6);
+  const weekStart = startOfDay(sixDaysAgo);
   const week = previous?.week.map(row => [...row]) || Array.from({ length: 7 }, () => new Array(24).fill(0));
   const daysStart = startOfBucket(now, 'week') - (YEAR_WEEKS - 1) * 7 * DAY;
   const days = previous ? [...previous.days] : new Array(Math.round((startOfDay(now) - daysStart) / DAY) + 1).fill(0);
   const add = (t, responses = 1) => {
     if (t > now) return;
-    if (t >= weekStart) week[Math.floor((startOfDay(t) - weekStart) / DAY)][new Date(t).getHours()] += responses;
+    if (t >= weekStart) week[Math.round((startOfDay(t) - weekStart) / DAY)][new Date(t).getHours()] += responses;
     if (t >= daysStart) days[Math.round((startOfDay(t) - daysStart) / DAY)] += responses;
   };
   return { rhythm: { weekStart, week, daysStart, days }, add };

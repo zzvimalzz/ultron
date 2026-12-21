@@ -128,7 +128,7 @@ function projectFor(vault, cwd) {
     if (where && hasProject(vault, dir) && (here === norm(where) || here.startsWith(`${norm(where)}${path.sep}`))) return { slug: dir, dir: projectDir(vault, dir) };
   }
   const remote = gitRemote(cwd);
-  if (remote) {
+  if (remote && fs.existsSync(path.join(vault, 'projects'))) {
     const hit = fs.readdirSync(path.join(vault, 'projects'), { withFileTypes: true }).find(e => e.isDirectory() && hasProject(vault, e.name)
       && read(vault, `projects/${e.name}/overview.md`).includes(remote));
     if (hit) return { slug: hit.name, dir: projectDir(vault, hit.name) };

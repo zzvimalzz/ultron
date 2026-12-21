@@ -10,7 +10,8 @@ const RHYTHMS = options([['week', 'Week'], ['month', 'Month'], ['year', 'Year']]
 const METRICS = options([['total', 'Total'], ['output', 'Output']]);
 const SCOPES = options([['device', 'This device'], ['all', 'All devices']]);
 const PROJECT_ROWS = 6;
-const DAY = 86400000;
+// Calendar days, so a clock change inside the span doesn't move a label to the evening before.
+const dayAt = (start, days) => { const d = new Date(start); d.setDate(d.getDate() + days); return d.getTime(); };
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const OTHER = { id: 'other', name: 'VS Code & CLI' };
 
@@ -57,28 +58,28 @@ function rhythmGrid(width) {
   const cell = (value, title, text) => ({ value, text, tip: tipRows(title, [['Responses', value.toLocaleString()]]) });
   const dayCell = i => {
     if (i < 0 || i >= days.length) return null;
-    const t = daysStart + i * DAY;
+    const t = dayAt(daysStart, i);
     return cell(days[i], `${fmt.weekday(t)} ${fmt.dmy(t)}`, String(new Date(t).getDate()));
   };
   let cells, rowLabels, colLabels;
   if (state.usage.rhythm === 'week') {
     cells = week.map((hours, r) => hours.map((v, h) =>
-      cell(v, `${fmt.weekday(weekStart + r * DAY)} ${fmt.dmy(weekStart + r * DAY)} · ${fmt.hour(h)}`)));
-    rowLabels = week.map((_, r) => `${fmt.weekday(weekStart + r * DAY)} ${fmt.dm(weekStart + r * DAY)}`);
+      cell(v, `${fmt.weekday(dayAt(weekStart, r))} ${fmt.dmy(dayAt(weekStart, r))} · ${fmt.hour(h)}`)));
+    rowLabels = week.map((_, r) => `${fmt.weekday(dayAt(weekStart, r))} ${fmt.dm(dayAt(weekStart, r))}`);
     colLabels = Array.from({ length: 24 }, (_, h) => (h % 3 ? '' : fmt.hour(h)));
   } else if (state.usage.rhythm === 'month') {
     const weeks = 5;
     const first = Math.floor((days.length - 1) / 7) * 7 - (weeks - 1) * 7;
     cells = Array.from({ length: weeks }, (_, w) => WEEKDAYS.map((_, d) => dayCell(first + w * 7 + d)));
-    rowLabels = cells.map((_, w) => fmt.dm(daysStart + (first + w * 7) * DAY));
+    rowLabels = cells.map((_, w) => fmt.dm(dayAt(daysStart, first + w * 7)));
     colLabels = WEEKDAYS;
   } else {
     const weeks = Math.ceil(days.length / 7);
     cells = WEEKDAYS.map((_, d) => Array.from({ length: weeks }, (_, w) => dayCell(w * 7 + d)));
     rowLabels = WEEKDAYS.map((d, i) => (i % 2 ? '' : d));
     colLabels = Array.from({ length: weeks }, (_, w) => {
-      const t = daysStart + w * 7 * DAY;
-      const prev = daysStart + (w - 1) * 7 * DAY;
+      const t = dayAt(daysStart, w * 7);
+      const prev = dayAt(daysStart, (w - 1) * 7);
       return w > 0 && new Date(t).getMonth() !== new Date(prev).getMonth() ? fmt.date(t, { month: 'short' }) : '';
     });
   }

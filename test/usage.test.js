@@ -7,7 +7,7 @@ const path = require('path');
 const { emptyRecord, readLines } = require('../src/main/usage/parsers');
 const { createScanner } = require('../src/main/usage/scan');
 const { createHistory } = require('../src/main/usage/history');
-const { aggregate, prettyModel } = require('../src/main/usage/aggregate');
+const { aggregate, createRhythm, prettyModel } = require('../src/main/usage/aggregate');
 const { linkCallers, linkSpawned } = require('../src/main/usage');
 const { claudeTurn, codexRollout, jsonl, writeFixtureHome, HOUR, DAY } = require('./fixtures');
 
@@ -229,4 +229,19 @@ test('opening a skill is kept for both agents, but not editing a project\'s skil
     call('cat src/hub/skills/other/SKILL.md'),
   ]));
   assert.deepStrictEqual(Object.keys(codex.skills).sort(), ['kiss', 'repo-structure']);
+});
+
+test('the weekly rhythm counts every day of the week across a clock change', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    // Clocks went back on 1 November, so six days before this midnight is not a midnight.
+    const now = new Date(2026, 10, 4, 15).getTime();
+    const { rhythm, add } = createRhythm(now);
+    for (let back = 0; back < 7; back++) add(new Date(2026, 10, 4 - back, 10).getTime());
+    assert.deepStrictEqual(rhythm.week.map(hours => hours[10]), [1, 1, 1, 1, 1, 1, 1]);
+    assert.equal(new Date(rhythm.weekStart).getHours(), 0);
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
 });
