@@ -536,7 +536,7 @@ function draw() {
 
 export async function load() {
   records = await api.delegations.list();
-  draw();
+  if (root.classList.contains('active')) draw();
 }
 
 export const render = draw;

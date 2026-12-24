@@ -5,6 +5,7 @@ const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 
 const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-memory-'));
 Object.assign(process.env, { HOME: TEMP, USERPROFILE: TEMP, LOCALAPPDATA: path.join(TEMP, 'Local'), APPDATA: path.join(TEMP, 'Roaming') });
@@ -212,6 +213,10 @@ test('condense keeps what was said in a Claude or Codex transcript and drops too
   const fromCodex = await condense(codex, 'chatgpt');
   assert.strictEqual(fromCodex.turns, 1);
   assert.strictEqual(fromCodex.text, 'User: Fix the bug\n\nAssistant: Fixed');
+
+  fs.writeFileSync(`${codex}.zst`, zlib.zstdCompressSync(fs.readFileSync(codex)));
+  assert.deepStrictEqual(await condense(`${codex}.zst`, 'chatgpt'), fromCodex);
+  await assert.rejects(condense(path.join(dir('t'), 'gone.jsonl.zst'), 'chatgpt'), { code: 'ENOENT' });
 });
 
 test('the curator reads a fenced JSON block and ignores anything malformed', () => {

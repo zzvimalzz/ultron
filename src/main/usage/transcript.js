@@ -1,6 +1,5 @@
 'use strict';
-const fs = require('fs');
-const zlib = require('zlib');
+const { consume, openTranscript } = require('./scan');
 
 const CAP = 24000;
 
@@ -22,24 +21,22 @@ const READERS = {
   },
 };
 
-async function readAll(file) {
-  const raw = await fs.promises.readFile(file);
-  return (file.endsWith('.zst') ? zlib.zstdDecompressSync(raw) : raw).toString('utf8');
-}
-
 // The conversation as plain text, capped for a model prompt, with how many turns the user took.
 async function condense(file, provider, cap = CAP) {
   const read = READERS[provider];
   const parts = [];
   let turns = 0;
-  for (const line of (await readAll(file)).split('\n')) {
-    let d;
-    try { d = JSON.parse(line); } catch { continue; }
-    const kept = read(d);
-    if (!kept) continue;
-    if (kept.role === 'user') turns++;
-    parts.push(`${kept.role === 'user' ? 'User' : 'Assistant'}: ${kept.text}`);
-  }
+  // Read in chunks: a long session's transcript can be 100 MB.
+  await consume(openTranscript(file), text => {
+    for (const line of text.split('\n')) {
+      let d;
+      try { d = JSON.parse(line); } catch { continue; }
+      const kept = read(d);
+      if (!kept) continue;
+      if (kept.role === 'user') turns++;
+      parts.push(`${kept.role === 'user' ? 'User' : 'Assistant'}: ${kept.text}`);
+    }
+  }, true);
   const text = parts.join('\n\n');
   return { turns, text: text.length > cap ? `${text.slice(0, cap / 4)}\n\n[…]\n\n${text.slice(-cap * 3 / 4)}` : text };
 }

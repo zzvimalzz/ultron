@@ -68,6 +68,10 @@ function renderSidebar() {
   }).join('');
 }
 
+// A hidden page keeps every element it replaces until it is painted again, gigabytes of them over a day in the tray,
+// so nothing re-renders until the window is back.
+const refreshIfShown = () => { if (!document.hidden) refreshLive(); };
+
 async function refreshLive() {
   state.overview = await api.overview();
   renderSidebar();
@@ -125,7 +129,8 @@ async function boot() {
   moveNav();
   await loadTargets();
   await refreshLive();
-  api.onLive(refreshLive);
+  api.onLive(refreshIfShown);
+  document.addEventListener('visibilitychange', refreshIfShown);
   api.onToast(text => toast(text));
   api.onNavigate(show);
   document.addEventListener('opensetup', setup.open);
@@ -133,7 +138,7 @@ async function boot() {
   if (!state.config.setupDone) setup.open();
   Promise.all(state.config.accounts.filter(a => a.model).map(a => loadModels(a.id))).then(() => accounts.render());
   // Relative times ("5m ago") drift between live events, so the cards re-render each minute.
-  setInterval(() => { if (current === 'accounts' && !modalOpen()) accounts.render(); }, 60000);
+  setInterval(() => { if (!document.hidden && current === 'accounts' && !modalOpen()) accounts.render(); }, 60000);
 }
 
 boot();
