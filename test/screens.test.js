@@ -6,7 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
-const { writeDelegationFixture, writeFixtureHome } = require('./fixtures');
+const { claudeTurn, jsonl, writeDelegationFixture, writeFixtureHome } = require('./fixtures');
 
 const ROOT = path.join(__dirname, '..');
 // In plain Node the electron package is just the path to its executable.
@@ -68,6 +68,12 @@ const STEPS = [
     !document.querySelector('#page-delegation .dg-thread [data-approve="always"]')`),
   step('approval-in-parent-session', `${click('#page-delegation [data-back]')}
     ${count('#page-delegation .dg-job')} === 2 && !!document.querySelector('#page-delegation .dg-job.ask[data-open="d-100004"]')`),
+  // A marker in the sidebar is gone as soon as the page re-renders: not while the window is hidden, though updates keep coming.
+  { ...step('hide', `Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.querySelector('#sidebarFoot').append(Object.assign(document.createElement('i'), { id: 'marker' })); 1`), wait: 5000 },
+  step('hidden-stays-still', `${count('#marker')} === 1`),
+  step('show', "delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); 1"),
+  step('shown-catches-up', `${count('#marker')} === 0`),
 ];
 
 test('every screen opens without an error', async t => {
@@ -89,6 +95,10 @@ test('every screen opens without an error', async t => {
 
   const env = { ...process.env, HOME: home, USERPROFILE: home, APPDATA: path.join(home, 'Roaming'), LOCALAPPDATA: path.join(home, 'Local') };
   delete env.ELECTRON_RUN_AS_NODE;
+  // A session that keeps working, so live updates reach the window all along.
+  const working = path.join(home, '.claude', 'projects', 'delegation', 'working.jsonl');
+  const work = setInterval(() => fs.appendFileSync(working, jsonl(claudeTurn({ sessionId: 'working', cwd: folder, t: Date.now(), model: 'claude-opus-5-5', id: `working-${Date.now()}` }))), 1000);
+  t.after(() => clearInterval(work));
   await new Promise((resolve, reject) => execFile(ELECTRON, [path.join(ROOT, 'tools', 'snapshot.js'), out, path.join(temp, 'steps.json'), userData],
     { env, timeout: 45000 }, err => (err ? reject(err) : resolve())));
 

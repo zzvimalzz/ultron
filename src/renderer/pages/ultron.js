@@ -272,5 +272,5 @@ export function mount(el) {
   on(root, 'click', '[data-open-folder]', btn => { if (btn.dataset.openFolder) api.openPath(btn.dataset.openFolder); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && zen) setZen(false); });
   // Tool calls age out of the map and "5m" labels drift between live events.
-  setInterval(() => { if (data && root.classList.contains('active') && tab === 'map') render(); }, REFRESH_MS);
+  setInterval(() => { if (!document.hidden && data && root.classList.contains('active') && tab === 'map') render(); }, REFRESH_MS);
 }

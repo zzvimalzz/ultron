@@ -2,25 +2,33 @@
 const fs = require('fs');
 const fsp = fs.promises;
 const zlib = require('zlib');
+const { pipeline } = require('stream');
 const { emptyRecord, readLines } = require('./parsers');
 const { walkFiles } = require('./walk');
 
 const CACHE_VERSION = 11;
 
-// Splits on the newline byte so multi-byte characters never straddle a chunk boundary. Chunks of a
+// `pipeline` passes a read error on to whoever reads the decompressed stream, so the callback has nothing to do.
+function openTranscript(file, start = 0) {
+  const raw = fs.createReadStream(file, { start });
+  return file.endsWith('.zst') ? pipeline(raw, zlib.createZstdDecompress(), () => {}) : raw;
+}
+
+// Calls `onLines` with the text of whole lines, a chunk at a time, and returns the bytes they took; `final` includes an
+// unfinished last line. Splits on the newline byte so multi-byte characters never straddle a chunk boundary. Chunks of a
 // long line are collected and joined once, not re-copied on every chunk.
-async function consume(stream, rec, provider, final) {
+async function consume(stream, onLines, final) {
   let pending = [];
   let consumed = 0;
   for await (const chunk of stream) {
     const nl = chunk.lastIndexOf(10);
     if (nl < 0) { pending.push(chunk); continue; }
     const complete = Buffer.concat([...pending, chunk.subarray(0, nl)]);
-    readLines(rec, provider, complete.toString('utf8'));
+    onLines(complete.toString('utf8'));
     consumed += complete.length + 1;
     pending = [chunk.subarray(nl + 1)];
   }
-  if (final) readLines(rec, provider, Buffer.concat(pending).toString('utf8'));
+  if (final) onLines(Buffer.concat(pending).toString('utf8'));
   return consumed;
 }
 
@@ -43,11 +51,12 @@ function createScanner(cacheFile, onGone = () => {}) {
     const resume = prev && !compressed && prev.provider === source.provider && st.size >= prev.offset;
     const rec = resume ? prev : { ...emptyRecord(), provider: source.provider, offset: 0 };
     rec.account = source.account || null;
+    const read = text => readLines(rec, source.provider, text);
     if (compressed) {
-      await consume(fs.createReadStream(file).pipe(zlib.createZstdDecompress()), rec, source.provider, true);
+      await consume(openTranscript(file), read, true);
       rec.offset = st.size;
     } else if (st.size > rec.offset) {
-      rec.offset += await consume(fs.createReadStream(file, { start: rec.offset }), rec, source.provider, false);
+      rec.offset += await consume(openTranscript(file, rec.offset), read, false);
     }
     rec.mtime = st.mtimeMs;
     rec.size = st.size;
@@ -84,4 +93,4 @@ function createScanner(cacheFile, onGone = () => {}) {
   return { refresh, records: () => cache.files };
 }
 
-module.exports = { createScanner };
+module.exports = { createScanner, consume, openTranscript };
