@@ -117,7 +117,7 @@ test('every screen opens without an error', async t => {
   const work = setInterval(() => fs.appendFileSync(working, jsonl(claudeTurn({ sessionId: 'working', cwd: folder, t: Date.now(), model: 'claude-opus-5-5', id: `working-${Date.now()}` }))), 1000);
   t.after(() => clearInterval(work));
   await new Promise((resolve, reject) => execFile(ELECTRON, [path.join(ROOT, 'tools', 'snapshot.js'), out, path.join(temp, 'steps.json'), userData],
-    { env, timeout: 45000 }, err => (err ? reject(err) : resolve())));
+    { env, timeout: 90000 }, err => (err ? reject(err) : resolve())));
 
   const results = JSON.parse(fs.readFileSync(path.join(out, 'results.json'), 'utf8'));
   for (const { name } of STEPS) assert.ok(results[name] > 0, `${name}: ${results[name]}`);

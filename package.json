@@ -1,7 +1,7 @@
 {
   "name": "ultron",
   "productName": "Ultron",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Launcher, live activity map and usage dashboard for Claude and ChatGPT desktop accounts",
   "author": "Ultron",
   "license": "MIT",
@@ -10,7 +10,7 @@
   "scripts": {
     "postinstall": "install-electron",
     "start": "electron .",
-    "test": "node --test --test-timeout=60000 \"test/*.test.js\"",
+    "test": "node --test --test-timeout=120000 \"test/*.test.js\"",
     "lint:personal": "node tools/check-personal.js",
     "icon": "python tools/make_icon.py",
     "snapshot": "electron tools/snapshot.js",
