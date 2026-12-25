@@ -527,6 +527,9 @@ process.stdin.on('end', () => {
   ];
   for (const r of store.list()) store.update(r.id, () => ({ state: 'stopped' }));
   const { repo, git } = makeRepo('runner-repo');
+  // Hooks that refuse every commit must not cost the delegate's work; they have their say when it is merged.
+  const hooks = ['pre-commit', 'prepare-commit-msg'].map(name => path.join(repo, '.git', 'hooks', name));
+  for (const hook of hooks) fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n');
   const notes = [];
   let always = false;
   let askingSessions = [];
@@ -535,7 +538,8 @@ process.stdin.on('end', () => {
     isAllowed: () => always, remember: () => { always = true; },
   });
   const ask = (kind, to = 'c1') => store.create({ from: { agent: 'g1', provider: 'chatgpt', cwd: repo }, to, kind, task: 'Add a feature file', folder: repo });
-  const finished = id => until(() => ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id));
+  // The copy is made without blocking, so the job itself starts on a later tick.
+  const finished = id => until(() => { runner.tick(); return ['done', 'failed', 'stopped'].includes(store.get(id).state) && store.get(id); });
   const claudeArgs = () => fs.readFileSync(path.join(bin, 'claude-args.txt'), 'utf8');
 
   const plan = store.create({ from: { agent: 'c1', provider: 'claude', cwd: home }, to: 'g1', kind: 'plan', task: 'Plan the feature', folder: home });
@@ -571,7 +575,7 @@ process.stdin.on('end', () => {
     assert.ok(codexArgs.startsWith(`exec -C ${continued.workdir} resume `));
     assert.ok(codexArgs.includes('sandbox_mode=workspace-write'));
     assert.ok(!fs.existsSync(path.join(repo, 'sky.png')));
-    runner.discard(continuedId);
+    await runner.discard(continuedId);
   } finally { planner.stop(); }
   notes.length = 0;
   always = false;
@@ -592,12 +596,15 @@ process.stdin.on('end', () => {
   assert.ok(fs.existsSync(path.join(done.worktree, 'feature.txt')) && !fs.existsSync(path.join(repo, 'feature.txt')), 'the change is in the copy only');
   assert.ok(fs.existsSync(path.join(done.worktree, 'node_modules', 'dep.txt')), 'the copy borrows the dependencies');
 
-  runner.merge(job.id);
+  await assert.rejects(runner.merge(job.id));
+  assert.deepStrictEqual([git('status', '--porcelain', '--untracked-files=no'), Boolean(store.get(job.id).merged), fs.existsSync(done.worktree)], ['', false, true], 'a refused merge leaves everything as it was');
+  for (const hook of hooks) fs.rmSync(hook);
+  await runner.merge(job.id);
   assert.ok(fs.existsSync(path.join(repo, 'feature.txt')));
   assert.match(git('log', '-1', '--format=%s'), /^Merge ultron\/d-/);
   assert.deepStrictEqual([git('branch', '--list', done.branch), fs.existsSync(done.worktree), store.get(job.id).merged], ['', false, 'merged']);
   assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep.txt')), 'clearing the copy leaves the real dependencies alone');
-  assert.throws(() => runner.merge(job.id), /Nothing is left/);
+  await assert.rejects(runner.merge(job.id), /Nothing is left/);
 
   const second = ask('implement');
   runner.tick();
@@ -606,7 +613,7 @@ process.stdin.on('end', () => {
   git('commit', '-qam', 'remove it');
   runner.tick();
   const kept = await finished(second.id);
-  runner.discard(second.id);
+  await runner.discard(second.id);
   assert.deepStrictEqual([git('branch', '--list', kept.branch), fs.existsSync(kept.worktree), store.get(second.id).merged], ['', false, 'discarded']);
   assert.ok(fs.existsSync(path.join(repo, 'node_modules', 'dep.txt')));
 
@@ -626,9 +633,9 @@ process.stdin.on('end', () => {
   const clash = await finished(fourth.id);
   fs.writeFileSync(path.join(repo, 'README.md'), 'changed in the checkout\n');
   git('commit', '-qam', 'edit the readme');
-  assert.throws(() => runner.merge(fourth.id), /conflicts with your changes in README\.md\. The branch ultron\/d-[0-9a-f]{6} is kept/);
+  await assert.rejects(runner.merge(fourth.id), /conflicts with your changes in README\.md\. The branch ultron\/d-[0-9a-f]{6} is kept/);
   assert.deepStrictEqual([git('status', '--porcelain'), git('branch', '--list', clash.branch) !== ''], ['', true], 'the checkout is left as it was');
-  runner.discard(fourth.id);
+  await runner.discard(fourth.id);
   fs.rmSync(path.join(bin, 'conflict'));
 
   always = false;
@@ -807,27 +814,27 @@ runnable('failing tests go back to the delegate, up to twice, and a script the d
   assert.match(fixed.result, /Tests: passed/);
   assert.match(fs.readFileSync(path.join(bin, 'prompt.txt'), 'utf8'), /Ultron followed up:[\s\S]*tests fail[\s\S]*expected good, got bad/);
   assert.ok(fixed.thread.some(m => m.from === 'ultron' && m.type === 'reply'));
-  runner.discard(fixed.id);
+  await runner.discard(fixed.id);
 
   fs.rmSync(path.join(bin, 'runs.txt'));
   fs.writeFileSync(path.join(bin, 'stubborn'), '');
   const stuck = await run();
   assert.deepStrictEqual([stuck.state, stuck.tests, runs()], ['done', { ok: false, fixes: 2 }, 3], 'two fix rounds, then it is called done with the tests failing');
   assert.match(stuck.result, /Tests: still failing after 2 fixes:[\s\S]*expected good, got bad/);
-  runner.discard(stuck.id);
+  await runner.discard(stuck.id);
   fs.rmSync(path.join(bin, 'stubborn'));
 
   fs.writeFileSync(path.join(bin, 'rewrite'), '');
   const changed = await run();
   assert.deepStrictEqual([changed.state, changed.tests], ['done', null]);
   assert.match(changed.result, /Tests: not run, because the delegate changed the test script/);
-  runner.discard(changed.id);
+  await runner.discard(changed.id);
   fs.rmSync(path.join(bin, 'rewrite'));
 
   fs.writeFileSync(path.join(bin, 'addpre'), '');
   const hooked = await run();
   assert.deepStrictEqual([hooked.state, hooked.tests], ['done', null], 'a pretest hook the delegate added is not run either');
-  runner.discard(hooked.id);
+  await runner.discard(hooked.id);
 });
 
 test('how jobs went this month tells apart accounts with the same room, and is shown in crew', async () => {

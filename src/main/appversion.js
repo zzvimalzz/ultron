@@ -36,12 +36,13 @@ function createAppVersions({ providers, onChange }) {
   const known = new Map();
 
   async function check() {
+    const before = JSON.stringify([...known]);
     for (const provider of providers().filter(p => APPS[p])) {
       const entry = known.get(provider) || { installed: '', latest: '', latestAt: 0 };
       const dueLatest = Date.now() - entry.latestAt > LATEST_MS;
       try {
         let next = entry;
-        if (dueLatest || !entry.installed || isOutdated(entry)) next = { ...next, installed: await installedVersion(provider) };
+        if (dueLatest || isOutdated(entry)) next = { ...next, installed: await installedVersion(provider) };
         if (dueLatest) {
           const latest = await latestVersion(provider).catch(err => { log('app.latest', { provider, ok: false }, err); return ''; });
           next = { ...next, latest: latest || entry.latest, latestAt: latest ? Date.now() : Date.now() - LATEST_MS + LATEST_RETRY_MS };
@@ -51,7 +52,7 @@ function createAppVersions({ providers, onChange }) {
         log('app.version', { provider, ok: false }, err);
       }
     }
-    onChange();
+    if (JSON.stringify([...known]) !== before) onChange();
   }
 
   return {

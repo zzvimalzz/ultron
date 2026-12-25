@@ -20,6 +20,7 @@ test('tables and numbered lists', async () => {
   const { markdown } = await load();
   assert.match(markdown('| a | b |\n| --- | --- |\n| 1 | 2 |'), /<table><thead><tr><th>a<\/th><th>b<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody><\/table>/);
   assert.match(markdown('1. first\n2. second'), /<ol><li>first<\/li><li>second<\/li><\/ol>/);
+  assert.match(markdown('1. first\n\nMore about it.\n\n2. second'), /<ol><li>first<\/li><\/ol>.*<ol start="2"><li>second<\/li><\/ol>/s, 'text between two items keeps the count');
 });
 
 test('markup and script links in the text stay text', async () => {

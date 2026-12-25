@@ -1,7 +1,8 @@
 import { $, $$, esc, on } from './dom.js';
 
 const DUR = { 1: 120, 2: 200, 3: 320 };
-const ACTION_TOAST_MS = 6000;
+// An error, or a toast with a button, stays long enough to be read and used.
+const LONG_TOAST_MS = 8000;
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const ms = step => (reducedMotion() ? 1 : DUR[step]);
 
@@ -13,7 +14,7 @@ export function toast(text, { kind, icon = '', ms: shown = 2600, action } = {}) 
   $('#toasts').appendChild(el);
   const dismiss = () => { el.classList.add('out'); setTimeout(() => el.remove(), ms(2)); };
   if (action) el.querySelector('.toast-action').onclick = () => { dismiss(); action.run(); };
-  setTimeout(dismiss, action ? ACTION_TOAST_MS : shown);
+  setTimeout(dismiss, action || kind === 'error' ? LONG_TOAST_MS : shown);
 }
 
 export const options = pairs => pairs.map(([value, label]) => ({ value, label }));
@@ -49,7 +50,7 @@ export const onToggle = (root, name, handler) => on(root, 'click', `[data-toggle
 export const skeleton = (width, height) => `<span class="skeleton" style="width:${width};height:${height}"></span>`;
 
 export function segmented(name, items, current) {
-  return `<div class="seg" data-seg="${name}"><span class="thumb"></span>${items.map(o => `<button class="${String(o.value) === String(current) ? 'on' : ''}" data-value="${esc(o.value)}">`
+  return `<div class="seg" data-seg="${name}"><span class="thumb"></span>${items.map(o => `<button class="${String(o.value) === String(current) ? 'on' : ''}" aria-pressed="${String(o.value) === String(current)}" data-value="${esc(o.value)}">`
     + `${o.dot ? `<span class="dot" style="background:${o.dot}"></span>` : ''}${esc(o.label)}</button>`).join('')}</div>`;
 }
 
@@ -87,22 +88,25 @@ export function select(name, items, value) {
     + `<button class="select-btn" aria-haspopup="listbox" aria-expanded="false"><span class="label">${esc(current ? current.label : '')}</span>${ICONS.chevron}</button></div>`;
 }
 
-export const onSelect = (root, name, handler) => root.addEventListener('select', e => {
+// Not named `select`: browsers fire that one when text in a field is selected.
+export const onSelect = (root, name, handler) => root.addEventListener('optionpick', e => {
   if (e.detail.name === name) handler(e.detail.value);
 });
 
-function closeSelects(except) {
+function closeSelects() {
   for (const el of $$('.select')) {
-    if (el === except) continue;
-    $('.menu', el)?.remove();
+    const menu = $('.menu', el);
+    if (!menu) continue;
+    if (menu.contains(document.activeElement)) $('.select-btn', el).focus();
+    menu.remove();
     $('.select-btn', el).setAttribute('aria-expanded', 'false');
   }
 }
 
 function toggleSelect(el) {
   const open = $('.menu', el);
-  closeSelects(open ? null : el);
-  if (open) { open.remove(); $('.select-btn', el).setAttribute('aria-expanded', 'false'); return; }
+  closeSelects();
+  if (open) return;
   const items = JSON.parse(el.dataset.items);
   const menu = document.createElement('div');
   menu.className = 'menu';
@@ -111,6 +115,19 @@ function toggleSelect(el) {
     + `<span class="menu-check">${String(o.value) === el.dataset.value ? ICONS.check : ''}</span>${esc(o.label)}${o.hint ? `<span class="hint">${esc(o.hint)}</span>` : ''}</button>`).join('');
   el.appendChild(menu);
   $('.select-btn', el).setAttribute('aria-expanded', 'true');
+  ($('[aria-selected="true"]:enabled', menu) || $('button:enabled', menu))?.focus();
+}
+
+// The arrow keys open a list and move through it; Home and End go to its ends.
+function moveInSelect(btn, e) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+  e.preventDefault();
+  const el = btn.closest('.select');
+  if (!$('.menu', el)) { toggleSelect(el); return; }
+  const items = $$('.menu button:enabled', el);
+  const at = items.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: Math.max(0, at - 1), Home: 0, End: items.length - 1 }[e.key];
+  items[Math.min(to, items.length - 1)]?.focus();
 }
 
 function pickSelect(btn) {
@@ -119,7 +136,7 @@ function pickSelect(btn) {
   el.dataset.value = btn.dataset.value;
   $('.label', el).textContent = items.find(o => String(o.value) === btn.dataset.value)?.label || '';
   closeSelects();
-  el.dispatchEvent(new CustomEvent('select', { bubbles: true, detail: { name: el.dataset.select, value: btn.dataset.value } }));
+  el.dispatchEvent(new CustomEvent('optionpick', { bubbles: true, detail: { name: el.dataset.select, value: btn.dataset.value } }));
 }
 
 export function paginate(items, page, size) {
@@ -159,21 +176,29 @@ export function flip(container, render) {
   }
 }
 
-// Any element with data-tip="<html>" shows a tooltip on hover.
+// Any element with data-tip="<html>" shows a tooltip on hover, and when the keyboard reaches it.
 function installTooltips() {
   const tip = $('#tooltip');
-  document.addEventListener('mousemove', e => {
-    const host = e.target.closest('[data-tip]');
-    if (!host) { tip.classList.remove('show'); return; }
+  const hide = () => tip.classList.remove('show');
+  const show = (host, x, y) => {
     tip.innerHTML = host.dataset.tip;
     tip.classList.add('show');
     const r = tip.getBoundingClientRect();
-    const left = e.clientX + 14 + r.width > innerWidth - 8 ? e.clientX - r.width - 14 : e.clientX + 14;
-    const top = e.clientY - r.height - 10 < 8 ? e.clientY + 16 : e.clientY - r.height - 10;
-    tip.style.left = `${left}px`;
-    tip.style.top = `${top}px`;
+    tip.style.left = `${x + 14 + r.width > innerWidth - 8 ? x - r.width - 14 : x + 14}px`;
+    tip.style.top = `${y - r.height - 10 < 8 ? y + 16 : y - r.height - 10}px`;
+  };
+  document.addEventListener('mousemove', e => {
+    const host = e.target.closest('[data-tip]');
+    if (host) show(host, e.clientX, e.clientY); else hide();
   });
-  document.addEventListener('mouseleave', () => tip.classList.remove('show'));
+  document.addEventListener('mouseleave', hide);
+  document.addEventListener('focusin', e => {
+    const host = e.target.closest('[data-tip]');
+    if (!host || !e.target.matches(':focus-visible')) return;
+    const { left, top } = host.getBoundingClientRect();
+    show(host, left, top);
+  });
+  document.addEventListener('focusout', hide);
 }
 
 export const tipRows = (title, rows) => esc(`<div class="t">${esc(title)}</div>${rows.map(([label, value, color]) =>
@@ -182,23 +207,68 @@ export const tipRows = (title, rows) => esc(`<div class="t">${esc(title)}</div>$
 // Plain text for a data-tip attribute.
 export const tip = text => esc(esc(text));
 
+// An information icon whose tooltip explains the heading beside it.
+export const infoTip = (text, label) => `<span class="info-tip" tabindex="0" role="note" data-tip="${tip(text)}" aria-label="${label}: ${esc(text)}">${ICONS.info}</span>`;
+
+const FOCUSABLE = 'button:enabled, a[href], input:enabled, textarea:enabled, summary, [tabindex="0"]';
+
+// Returns a function that puts the focus back, on the same spot if the markup was rebuilt in the meantime.
+function rememberFocus(root = document) {
+  const el = document.activeElement;
+  const at = $$(FOCUSABLE, root).indexOf(el);
+  return () => (el.isConnected ? el : $$(FOCUSABLE, root)[at])?.focus({ preventScroll: true });
+}
+
+// Rebuilds a form's markup with `render`, keeping the focus, an open section and whatever was typed but not saved yet.
+export function keepTyped(root, render) {
+  const refocus = rememberFocus(root);
+  const open = $('details', root)?.open;
+  const typed = $$('input, textarea', root).filter(el => el.value !== el.defaultValue).map(el => [el.getAttribute('aria-label'), el.value]);
+  render();
+  if (open) $('details', root)?.setAttribute('open', '');
+  for (const [label, value] of typed) {
+    const el = $(`[aria-label="${label}"]`, root);
+    if (!el) continue;
+    el.value = value;
+    // The browser only reports a change made since the field got the focus, which this text no longer is.
+    el.addEventListener('blur', () => { if (el.value === value) el.dispatchEvent(new Event('change', { bubbles: true })); }, { once: true });
+  }
+  refocus();
+}
+
+let returnFocus = null;
+
 export function openModal(html) {
   const modal = $('#modal');
+  if (!modalOpen()) returnFocus = rememberFocus();
   clearTimeout(modal.settle);
   modal.classList.remove('closing', 'settled');
   modal.innerHTML = html;
   modal.hidden = false;
+  modal.focus();
   modal.settle = setTimeout(() => modal.classList.add('settled'), DUR[3]);
   const close = () => {
     modal.classList.add('closing');
+    returnFocus();
     setTimeout(() => { if (modal.classList.contains('closing')) { modal.hidden = true; modal.innerHTML = ''; modal.classList.remove('closing'); } }, ms(2));
   };
-  modal.onclick = e => { if (e.target === modal || e.target.closest('[data-close]')) close(); };
+  // A click beside a dialog closes it, unless there is text in it to lose.
+  modal.onclick = e => { if (e.target.closest('[data-close]') || (e.target === modal && !$('input, textarea', modal))) close(); };
   return close;
+}
+
+// Asks before `run` does something that can't be taken back.
+export function confirmFirst(title, text, label, run) {
+  const close = openModal(`<div class="modal" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><div class="modal-head"><h2>${esc(title)}</h2></div>`
+    + `<div class="modal-body confirm">${esc(text)}</div><div class="modal-foot"><span class="spacer"></span>`
+    + `${button('Cancel', { kind: 'ghost', attrs: 'data-close' })}${button(label, { kind: 'danger', attrs: 'data-confirm' })}</div></div>`);
+  $('#modal [data-close]').focus();
+  $('#modal [data-confirm]').onclick = () => { close(); run(); };
 }
 
 export const modalOpen = () => !$('#modal').hidden && !$('#modal').classList.contains('closing');
 
+let drawerReturnFocus = null;
 let drawerClose = null;
 let drawerOnClose = null;
 
@@ -207,16 +277,21 @@ const drawerHead = (title, lead) => `${lead || ''}<span class="t">${esc(title)}<
 // A right sheet with a title and a scrollable body; `lead` is optional markup before the title.
 export function openDrawer(html, { title = '', lead = '', onClose } = {}) {
   const root = $('#drawer');
+  if (!drawerOpen()) drawerReturnFocus = rememberFocus();
   drawerOnClose?.();
   drawerOnClose = onClose || null;
   root.hidden = false;
   root.classList.remove('open');
   root.innerHTML = `<div class="drawer-scrim" data-drawer-close></div>`
     + `<aside class="drawer" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="drawer-head">${drawerHead(title, lead)}</div><div class="drawer-body">${html}</div></aside>`;
+  root.focus();
   requestAnimationFrame(() => requestAnimationFrame(() => { root.classList.add('open'); placeThumbs(root); }));
   drawerClose = () => {
     if (!root.classList.contains('open')) return;
+    // A field saves when it loses the focus, which has to happen while the drawer still knows what it edits.
+    if (root.contains(document.activeElement)) document.activeElement.blur();
     root.classList.remove('open');
+    drawerReturnFocus();
     const done = () => { if (!root.classList.contains('open')) { root.hidden = true; root.innerHTML = ''; } };
     $('.drawer', root).addEventListener('transitionend', done, { once: true });
     setTimeout(done, ms(3) + 60);
@@ -227,12 +302,12 @@ export function openDrawer(html, { title = '', lead = '', onClose } = {}) {
   return drawerClose;
 }
 
-// Redraws the open drawer in place, keeping its scroll position.
+// Redraws the open drawer in place, keeping its scroll position and what is being typed.
 export function updateDrawer(html, { title, lead } = {}) {
   const body = $('#drawer .drawer-body');
   if (!body) return;
   const top = body.scrollTop;
-  body.innerHTML = html;
+  keepTyped(body, () => { body.innerHTML = html; });
   body.scrollTop = top;
   if (title !== undefined) $('#drawer .drawer-head').innerHTML = drawerHead(title, lead);
   placeThumbs($('#drawer'));
@@ -240,6 +315,18 @@ export function updateDrawer(html, { title, lead } = {}) {
 
 export const drawerOpen = () => !$('#drawer').hidden && $('#drawer').classList.contains('open');
 export const closeDrawer = () => drawerClose?.();
+
+// Tab stays inside whatever covers the page.
+function keepTabInside(e) {
+  const layer = modalOpen() ? $('#modal') : !$('#setup').hidden ? $('#setup') : drawerOpen() ? $('#drawer') : null;
+  if (!layer) return;
+  const items = $$(FOCUSABLE, layer).filter(el => el.offsetWidth);
+  const at = items.indexOf(document.activeElement);
+  if (at > 0 && at < items.length - 1) return;
+  if (at === (e.shiftKey ? items.length - 1 : 0) && items.length > 1) return;
+  e.preventDefault();
+  items.at(e.shiftKey ? -1 : 0)?.focus();
+}
 
 export const errorText = err => err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
@@ -252,8 +339,10 @@ export function installUi() {
   on(drawer, 'click', '[data-drawer-close]', () => closeDrawer());
   on(document, 'click', '.select-btn', btn => toggleSelect(btn.closest('.select')));
   on(document, 'click', '.select .menu button', pickSelect);
-  document.addEventListener('click', e => { if (!e.target.closest('.select')) closeSelects(); });
+  on(document.body, 'keydown', '.select button', moveInSelect);
+  for (const event of ['click', 'focusin']) document.addEventListener(event, e => { if (!e.target.closest('.select')) closeSelects(); });
   document.addEventListener('keydown', e => {
+    if (e.key === 'Tab') keepTabInside(e);
     if (e.key !== 'Escape') return;
     if ($('.select .menu')) closeSelects();
     else if (drawerOpen() && !modalOpen()) closeDrawer();

@@ -93,11 +93,12 @@ function modelArgs(account) {
 
 const SAFE_ARG = /^[\w@+=:,./\\-]+$/;
 
-// cmd.exe strips one outer pair of quotes under /s. A literal % can't be escaped on a /c line,
-// so callers pass free text through stdin instead of arguments.
+// cmd.exe strips one outer pair of quotes under /s. A quote inside an argument is doubled: cmd.exe doesn't know \", so it would
+// end the quoted part there and run what follows an & as a command. A literal % can't be escaped on a /c line, so callers pass
+// free text through stdin instead of arguments.
 function quoteArg(arg) {
   if (SAFE_ARG.test(arg)) return arg;
-  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+  return `"${arg.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, '$1$1')}"`;
 }
 
 // npm installs CLIs as .cmd shims, which Windows only runs through cmd.exe.

@@ -39,9 +39,9 @@ function publish(config, overview, sessions, modelsOf = () => []) {
   const active = sessions.filter(s => !s.parent).map(s => ({ agent: s.account, provider: s.provider, cwd: s.cwd, last: s.lastActivity }));
   const text = JSON.stringify([crew, active]);
   if (text === published) return;
-  published = text;
   writeJson(CREW_FILE, crew);
   writeJson(SESSIONS_FILE, active);
+  published = text;
 }
 
 // What the hub's availability tool reads: which account has room, from the forecast's latest evaluation.
@@ -51,7 +51,7 @@ const eventsSize = () => { try { return fs.statSync(EVENTS_FILE).size; } catch {
 
 const subagentType = file => readJson(file.replace(/\.jsonl$/, '.meta.json'), {}).agentType || 'Subagent';
 
-// What the Ultron page draws: every recent session with its last actions, and the latest memory use.
+// What the Live page draws: every recent session with its last actions, and the latest memory use.
 function liveMap(config, sessions) {
   const norm = p => (p ? path.resolve(p).toLowerCase() : '');
   const sessionAgent = (provider, cwd) => sessions.find(s => s.provider === provider && norm(s.cwd) === norm(cwd))?.account;

@@ -6,6 +6,8 @@ const FENCE = /^```\s*([\w+-]*)\s*$/;
 const HEADING = /^(#{1,4})\s+(.*)$/;
 const BULLET = /^\s*[-*•]\s+(.*)$/;
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+// Text between two items ends the list, so the next one carries on from its own number.
+const orderedFrom = line => (parseInt(line, 10) > 1 ? `ol start="${parseInt(line, 10)}"` : 'ol');
 const RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
 
@@ -51,8 +53,8 @@ export function markdown(text) {
       const pattern = BULLET.test(line) ? BULLET : NUMBERED;
       const items = [];
       for (; i < lines.length && pattern.test(lines[i]); i++) items.push(lines[i].match(pattern)[1]);
-      const tag = pattern === BULLET ? 'ul' : 'ol';
-      out.push(`<${tag}>${items.map(item => `<li>${inline(item)}</li>`).join('')}</${tag}>`);
+      const [open, close] = pattern === BULLET ? ['ul', 'ul'] : [orderedFrom(line), 'ol'];
+      out.push(`<${open}>${items.map(item => `<li>${inline(item)}</li>`).join('')}</${close}>`);
     } else if (line.startsWith('>')) {
       const quote = [];
       for (; i < lines.length && lines[i].startsWith('>'); i++) quote.push(lines[i].replace(/^>\s?/, ''));

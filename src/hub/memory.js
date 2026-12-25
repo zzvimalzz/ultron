@@ -3,6 +3,7 @@
 // The hub server, the session hook and Ultron's curator all go through here, so what may be written where is enforced in one place.
 const childProcess = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SKELETON = path.join(__dirname, 'vault');
@@ -12,6 +13,10 @@ const MEMORY_SECTIONS = ['About me', 'Communication preferences', 'Current prior
 const NEEDS_TITLE = ['area', 'decision', 'session'];
 const PROTECTED = ['MEMORY.md', 'INDEX.md', 'PROTOCOL.md', 'START_HERE.md'];
 
+// The check digit every card number ends in, which tells one from a long id.
+const isCardNumber = digits => [...digits].reverse().reduce((sum, d, i) => sum + (i % 2 ? (d * 2 > 9 ? d * 2 - 9 : d * 2) : Number(d)), 0) % 10 === 0;
+
+// Each may have a test its match must pass too.
 const SECRET_PATTERNS = [
   ['API key', /sk-[A-Za-z0-9_-]{20,}/],
   ['GitHub token', /ghp_|gho_|github_pat_/],
@@ -19,8 +24,10 @@ const SECRET_PATTERNS = [
   ['AWS key', /AKIA[0-9A-Z]{16}/],
   ['JWT', /eyJ[\w-]+\.[\w-]+\.[\w-]+/],
   ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
-  ['card number', /\b\d{13,19}\b/],
-  ['password', /password\s*[:=]\s*\S+/i],
+  // Cards start with 2 to 6; a time in milliseconds starts with 1.
+  ['card number', /\b[2-6]\d{12,18}\b/, isCardNumber],
+  // Not the type or the placeholder that stands there in code.
+  ['password', /password\s*[:=]\s*(?!(?:string|null|undefined|none|true|false|required|optional)(?![^\s,;)])|\$\{|\$env:|process\.env\b|<)\S+/i],
 ];
 
 const pad = n => String(n).padStart(2, '0');
@@ -41,7 +48,7 @@ function write(vault, file, text) {
 const append = (vault, file, text, header) => write(vault, file, (read(vault, file) ?? header) + text);
 
 function scanSecrets(text) {
-  return SECRET_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] || null;
+  return SECRET_PATTERNS.find(([, pattern, check = () => true]) => String(text).match(new RegExp(pattern, `${pattern.flags}g`))?.some(check))?.[0] || null;
 }
 
 function refuseSecrets(...texts) {
@@ -177,6 +184,14 @@ function addToSection(text, heading, line) {
   return `${lines.join('\n')}\n`;
 }
 
+// Where a shell starts by default says nothing about the work, so it never becomes a project or a project's location.
+function isWorkFolder(cwd) {
+  if (!cwd) return false;
+  const folder = norm(cwd);
+  const system = norm(process.env.SystemRoot || 'C:\\Windows');
+  return ![norm(os.homedir()), path.parse(folder).root, system].includes(folder) && !folder.startsWith(`${system}${path.sep}`);
+}
+
 function createProject(vault, name, cwd, source) {
   const dir = slug(name);
   const fill = text => text.replace(/YYYY-MM-DD/g, today()).replace(/^Source:.*$/m, `Source: ${source}`);
@@ -190,9 +205,11 @@ function createProject(vault, name, cwd, source) {
 }
 
 function projectOf(vault, { project, cwd }, source) {
-  const found = project ? slug(project) : projectFor(vault, cwd)?.slug;
-  if (found) return hasProject(vault, found) ? found : createProject(vault, project || found, cwd, source);
-  return createProject(vault, path.basename(cwd || 'project'), cwd, source);
+  const folder = isWorkFolder(cwd) ? cwd : '';
+  const found = project ? slug(project) : projectFor(vault, folder)?.slug;
+  if (found && hasProject(vault, found)) return found;
+  if (!project && !folder) throw new Error('project is required: this folder belongs to no project');
+  return createProject(vault, project || path.basename(folder), folder, source);
 }
 
 function touchIndexRow(vault, dir) {
@@ -345,6 +362,6 @@ function drop(vault, item) {
 const lastReviewed = vault => /^Last reviewed: (\S+)/m.exec(read(vault, 'MEMORY.md') || '')?.[1] || '';
 
 module.exports = {
-  SECRET_PATTERNS, refuseSecrets,
-  MEMORY_SECTIONS, lastReviewed, isVault, ensureVault, projectFor, context, recall, remember, update, forget, pending, confirm, reject, keep, drop, scanSecrets, mdFiles, titleOf,
+  SECRET_PATTERNS, refuseSecrets, isWorkFolder,
+  KINDS: Object.keys(WRITERS), NEEDS_TITLE, PROFILE_TOPICS, MEMORY_SECTIONS, lastReviewed, isVault, ensureVault, projectFor, context, recall, remember, update, forget, pending, confirm, reject, keep, drop, scanSecrets, mdFiles, titleOf,
 };

@@ -46,7 +46,7 @@ function card(entry) {
   const account = accountById(entry.id);
   const { setup, problems } = entry;
   const ready = setup && !setup.error && setup.hub && setup.instruction && setup.skills === setup.total && !problems.length;
-  return `<div class="card"><div class="mh">${mascotSVG(account, 22)}<b>${esc(account.name)}</b><span class="spacer"></span>${state(ready, 'Healthy', 'Check')}</div>`
+  return `<div class="card"><div class="mh">${mascotSVG(account, 22)}<b>${esc(account.name)}</b><span class="spacer"></span>${entry.signedIn ? state(ready, 'Healthy', 'Check') : badge('Signed out', { tone: 'warn' })}</div>`
     + setupRows(setup)
     + line('Memory last used', plain(entry.memoryAt ? fmt.ago(entry.memoryAt) : 'Not this week'))
     + skillRows(entry.id, entry.skills)

@@ -3,7 +3,7 @@
 // copy. If the delegate changed a script that `npm test` runs, it is not run, because Ultron runs it outside the delegate's sandbox.
 const fs = require('fs');
 const path = require('path');
-const git = require('../hub/git');
+const { runAsync: git } = require('../hub/git');
 const { spawnCli, which, killTree } = require('../hub/cli');
 
 const TIMEOUT_MS = 10 * 60 * 1000;
@@ -14,12 +14,12 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 const testScripts = json => { try { const { pretest, test, posttest } = JSON.parse(json).scripts || {}; return { pretest, test, posttest }; } catch { return {}; } };
 
 // 'none' (no npm test to run), 'changed' (the delegate edited the script) or 'ready'.
-function status(job) {
+async function status(job) {
   let now = {};
   try { now = testScripts(fs.readFileSync(path.join(job.workdir, 'package.json'), 'utf8')); } catch { /* no package.json */ }
   if (!now.test || !which('npm')) return 'none';
   let before = {};
-  try { before = testScripts(git.run(job.worktree, 'show', `${job.base}:${git.run(job.workdir, 'rev-parse', '--show-prefix')}package.json`)); } catch { /* it is new */ }
+  try { before = testScripts(await git(job.worktree, 'show', `${job.base}:${await git(job.workdir, 'rev-parse', '--show-prefix')}package.json`)); } catch { /* it is new */ }
   return JSON.stringify(now) === JSON.stringify(before) ? 'ready' : 'changed';
 }
 

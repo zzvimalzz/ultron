@@ -27,7 +27,16 @@ const STEPS = [
       return art.height > 0 && art.height <= 32 && art.top >= frame.top + 2 && art.bottom < frame.bottom;
     });
   })()`),
-  step('drawerClosed', "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1"),
+  // A name still being typed is saved when Escape closes the drawer.
+  step('drawerClosed', `(() => {
+    const field = document.querySelector('#drawer [data-field="name"]');
+    field.focus();
+    document.execCommand('selectAll');
+    document.execCommand('insertText', false, 'Renamed');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return 1;
+  })()`),
+  step('typed-name-saved', "document.querySelector('#page-accounts').textContent.includes('Renamed')"),
   ...['usage', 'forecast', 'settings', 'ultron', 'delegation'].flatMap(page => [
     step(`open-${page}`, `${click(`[data-page="${page}"]`)} 1`),
     step(page, count(`#page-${page} *:not(.skeleton)`)),
@@ -37,6 +46,12 @@ const STEPS = [
     step(tab, count('#page-ultron *:not(.skeleton)')),
   ]),
   step('skill', `${click('[data-page="settings"]')} ${click('[data-skill-new]')} ${count('#modal textarea')}`),
+  step('skill-keeps-text', `(() => {
+    document.querySelector('#modal textarea').value = 'Half a skill';
+    document.querySelector('#modal').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return document.querySelector('#modal textarea')?.value === 'Half a skill';
+  })()`),
+  step('skill-closed', "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); 1"),
   step('help', `${click('[data-page="delegation"]')} ${click('#page-delegation [data-help]')} ${count('#drawer .dg-help-item')}`),
   // One card for the plan, implementation and review of a session, another for the parallel job.
   step('delegation-session-cards', `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -47,6 +62,8 @@ const STEPS = [
     && ${count('#page-delegation .dg-thread .dg-msg')} === 8
     && [...new Set([...document.querySelectorAll('#page-delegation .dg-thread .dg-tag')].map(tag => tag.textContent))].join() === 'Plan,Implement,Review'
     && !!document.querySelector('#page-delegation [data-merge="d-100002"]') && !document.querySelector('#page-delegation [data-open]')`),
+  step('discard-asks', `${click('#page-delegation [data-discard="d-100002"]')} ${count('#modal.open .btn.danger, #modal .btn.danger')}`),
+  step('discard-cancelled', `${click('#modal [data-close]')} !!document.querySelector('#page-delegation [data-discard="d-100002"]')`),
   step('delegation-folder-fits', `(() => {
     const folder = document.querySelector('.dg-facts [data-folder]');
     const name = folder.querySelector('span');

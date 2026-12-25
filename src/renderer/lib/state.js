@@ -1,4 +1,5 @@
-import { errorText, toast } from './ui.js';
+import { count } from './format.js';
+import { confirmFirst, errorText, toast } from './ui.js';
 
 export const api = window.ultron;
 
@@ -32,10 +33,22 @@ export async function saveConfig(patch) {
   return state.config;
 }
 
+// Adds or removes accounts. The main process writes to them too (plan, limits), so the change starts from its current list.
+export async function saveAccounts(change) {
+  return saveConfig({ accounts: change((await api.getConfig()).accounts) });
+}
+
 // The first sign-in of an account sharing a CLI folder moves it to its own, so the config is read again.
 export async function signIn(id, part) {
   await api.signIn(id, part);
   state.config = await api.getConfig();
+}
+
+// Restarting for an update also ends the delegated jobs that are running, so that is asked first.
+export async function installUpdate() {
+  const running = (await api.delegations.list()).filter(r => ['working', 'waiting'].includes(r.state)).length;
+  if (!running) return api.installUpdate();
+  confirmFirst('Restart to update?', `${count(running, 'delegated job')} still running will be stopped.`, 'Restart', api.installUpdate);
 }
 
 // Plain words plus the one action that fixes it: a missing app opens setup, a signed-out account starts its sign-in.

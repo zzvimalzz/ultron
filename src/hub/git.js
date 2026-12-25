@@ -1,15 +1,26 @@
 'use strict';
 // Git for delegations, always as an argument list (never a shell). Shared by the hub and Ultron's runner.
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
+const { promisify } = require('util');
 
-const TIMEOUT_MS = 60 * 1000;
+const OPTIONS = { timeout: 60 * 1000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 };
+const complaint = err => new Error(String(err.stderr || err.message).trim().split('\n')[0]);
 
 // Runs git in `cwd` and returns its output; a failure carries git's own first line of complaint.
 function run(cwd, ...args) {
   try {
-    return execFileSync('git', ['-C', cwd, ...args], { timeout: TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 16 * 1024 * 1024 }).toString().trim();
+    return execFileSync('git', ['-C', cwd, ...args], { ...OPTIONS, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
   } catch (err) {
-    throw new Error(String(err.stderr || err.message).trim().split('\n')[0]);
+    throw complaint(err);
+  }
+}
+
+// The same without blocking, for Ultron's own process: its window would freeze while git copies or merges a large repository.
+async function runAsync(cwd, ...args) {
+  try {
+    return (await promisify(execFile)('git', ['-C', cwd, ...args], OPTIONS)).stdout.trim();
+  } catch (err) {
+    throw complaint(err);
   }
 }
 
@@ -25,4 +36,4 @@ function root(folder) {
 
 const isClean = folder => run(folder, 'status', '--porcelain') === '';
 
-module.exports = { run, root, isClean };
+module.exports = { run, runAsync, root, isClean };

@@ -50,10 +50,10 @@ function withoutHubTables(toml) {
   }).join('\n');
 }
 
-// TOML literal strings ('...') take Windows paths without escaping.
+// JSON strings are valid TOML, whatever is in the path.
 function hubTables(entry) {
-  return [`[mcp_servers.${NAME}]`, `command = '${entry.command}'`, `args = [${entry.args.map(a => `'${a}'`).join(', ')}]`, '',
-    `[mcp_servers.${NAME}.env]`, ...Object.entries(entry.env).map(([k, v]) => `${k} = '${v}'`)].join('\n');
+  return [`[mcp_servers.${NAME}]`, `command = ${JSON.stringify(entry.command)}`, `args = ${JSON.stringify(entry.args)}`, '',
+    `[mcp_servers.${NAME}.env]`, ...Object.entries(entry.env).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)].join('\n');
 }
 
 function setCodexServer(home, entry) {

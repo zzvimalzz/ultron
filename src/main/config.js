@@ -4,7 +4,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { LOCAL, ROAMING, findShortcuts, resolveDataDir } = require('./profiles');
 const { PROVIDERS, isInstalled, isLaunchOnly } = require('./targets');
-const { HUB_DIR } = require('../hub/files');
+const { HUB_DIR, writeJson } = require('../hub/files');
+const { log } = require('../hub/log');
 const { needsOwnHome } = require('./limits');
 
 const VERSION = 10;
@@ -115,17 +116,33 @@ function migrate(config) {
   return config;
 }
 
+const parseConfig = file => {
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!Array.isArray(config?.accounts)) throw new Error('The settings file has no accounts');
+  return config;
+};
+
+// The saved settings, or null on a first run. A file that can't be read is set aside and the copy from the last good start is used.
+function readConfig(file) {
+  const backup = `${file}.bak`;
+  let config;
+  try { config = parseConfig(file); } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    log('config.read', { ok: false }, err);
+    fs.renameSync(file, `${file}.unreadable-${Date.now()}`);
+    try { return parseConfig(backup); } catch { return null; }
+  }
+  try { fs.copyFileSync(file, backup); } catch (err) { log('config.backup', { ok: false }, err); }
+  return config;
+}
+
 function createStore(file) {
   let config;
-  const save = () => {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(config, null, 2));
-  };
+  const save = () => writeJson(file, config);
   return {
     async load() {
-      try {
-        config = JSON.parse(fs.readFileSync(file, 'utf8'));
-      } catch {
+      config = readConfig(file);
+      if (!config) {
         config = { theme: 'system', closeOnLaunch: false, userName: '', setupDone: false, accounts: await discoverClaudeAccounts() };
       }
       if (config.version !== VERSION) { migrate(config); save(); }
@@ -160,6 +177,7 @@ function createStore(file) {
     },
     updateAccount(id, patch) {
       config.accounts = config.accounts.map(a => (a.id === id ? { ...a, ...patch } : a));
+      if (patch.cliHome) ensureHomes(config.accounts);
       save();
       return config;
     },

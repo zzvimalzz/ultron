@@ -5,6 +5,7 @@ const { pendingAlerts } = require('./alerts');
 const { JOB_HOURS, burnPerHour, newJob, advise, expiring } = require('./advice');
 const { projectProfiles } = require('./projects');
 const { HOUR, DAY, startOfBucket } = require('../usage/aggregate');
+const { writeJson } = require('../../hub/files');
 const { log } = require('../../hub/log');
 
 const LOAD_DAYS = 60;
@@ -130,7 +131,7 @@ function createForecast({ file, hourly, stretches }) {
 
   function save() {
     dirty = false;
-    try { fs.writeFileSync(file, JSON.stringify(state)); } catch (err) { log('forecast.save', { ok: false }, err); }
+    try { writeJson(file, state, 0); } catch (err) { log('forecast.save', { ok: false }, err); }
   }
 
   return { evaluate, alerts };

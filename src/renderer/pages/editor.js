@@ -4,7 +4,7 @@ import { DRAWN } from '../lib/drawn.js';
 import { ICONS, button, closeDrawer, onSelect, openDrawer, openModal, select, skeleton, tip, toast, updateDrawer, withSpinner } from '../lib/ui.js';
 import { appUpdateBadge, cliUpdateBadge, detectNote, planBadge, planChoices } from '../lib/plan.js';
 import { ago } from '../lib/format.js';
-import { api, state, accountById, loadModels, loadTargets, saveConfig, signIn, toastError } from '../lib/state.js';
+import { api, state, accountById, loadModels, loadTargets, saveAccounts, signIn, toastError } from '../lib/state.js';
 
 let onSaved = () => {};
 export const setEditorListener = fn => { onSaved = fn; };
@@ -103,9 +103,11 @@ let savedShown = false;
 const saved = () => { if (!savedShown) { savedShown = true; toast('Saved'); } };
 
 async function commit(patch) {
-  const account = withProfileFolder({ ...accountById(editingId), ...patch });
-  await saveConfig({ accounts: state.config.accounts.map(a => (a.id === account.id ? account : a)) });
-  updateDrawer(drawerBody(account), { title: account.name, lead: drawerLead(account) });
+  const id = editingId;
+  const { dataDir } = withProfileFolder({ ...accountById(id), ...patch });
+  state.config = await api.updateAccount(id, { ...patch, dataDir });
+  const account = accountById(id);
+  if (editingId === id) updateDrawer(drawerBody(account), { title: account.name, lead: drawerLead(account) });
   saved();
   onSaved();
 }
@@ -127,6 +129,7 @@ export function mount() {
   on(drawer, 'change', '[data-field]', input => {
     const value = input.value.trim();
     if (input.dataset.field === 'name' && !value) { input.value = accountById(editingId).name; return; }
+    input.value = value;
     commit({ [input.dataset.field]: value });
   });
   on(drawer, 'click', '[data-color]', btn => commit({ color: Number(btn.dataset.color) }));
@@ -165,7 +168,7 @@ export function mount() {
     if (btn.dataset.confirm !== '1') { btn.dataset.confirm = '1'; btn.textContent = 'Click again to remove'; return; }
     const { id, name } = accountById(editingId);
     closeDrawer();
-    await saveConfig({ accounts: state.config.accounts.filter(a => a.id !== id) });
+    await saveAccounts(accounts => accounts.filter(a => a.id !== id));
     toast(`${name} removed`);
     onSaved();
   });
@@ -238,7 +241,7 @@ async function addAccount() {
       }
       s.status = { cli: false, desktop: false };
     }
-    await saveConfig({ accounts: [...state.config.accounts.filter(a => a.id !== old?.id), s.draft] });
+    await saveAccounts(accounts => [...accounts.filter(a => a.id !== old?.id), s.draft]);
     onSaved();
   };
 
@@ -247,12 +250,13 @@ async function addAccount() {
   const cancel = async () => {
     close();
     if (!s.draft) return;
-    await saveConfig({ accounts: state.config.accounts.filter(a => a.id !== s.draft.id) });
+    await saveAccounts(accounts => accounts.filter(a => a.id !== s.draft.id));
     onSaved();
   };
+  // Only Cancel takes the new account out again: a click beside the dialog would lose a sign-in that already worked.
   modal.onclick = async e => {
     const t = e.target.closest('button, a') || e.target;
-    if (e.target === modal || t.closest('[data-close]')) return cancel();
+    if (t.closest('[data-close]')) return cancel();
     if (t.dataset.provider) { s.provider = t.dataset.provider; return draw(); }
     if (t.matches('[data-back]')) { if (s.step === 2) readFields(); return goTo(s.step - 1); }
     if (t.dataset.signIn) {
@@ -266,7 +270,8 @@ async function addAccount() {
     if (s.step === 0) { await saveDraft(); return goTo(1); }
     if (s.step === 1) return goTo(2);
     readFields();
-    await saveConfig({ accounts: state.config.accounts.map(a => (a.id === s.draft.id ? s.draft : a)) });
+    const { name, subtitle, color, mascot } = s.draft;
+    state.config = await api.updateAccount(s.draft.id, { name, subtitle, color, mascot });
     close();
     toast(`${s.draft.name} added`, { icon: mascotSVG(s.draft, 22) });
     onSaved();

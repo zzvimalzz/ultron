@@ -1,8 +1,8 @@
 import { $, esc, on } from '../lib/dom.js';
 import { ago } from '../lib/format.js';
 import { brandSVG } from '../lib/mascots.js';
-import { ICONS, button, errorText, onSegment, onSelect, onToggle, openModal, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
-import { api, state, loadModels, saveConfig } from '../lib/state.js';
+import { ICONS, button, confirmFirst, errorText, keepTyped, onSegment, onSelect, onToggle, options, segmented, select, toast, toggle, withSpinner } from '../lib/ui.js';
+import { api, state, installUpdate, loadModels, saveConfig } from '../lib/state.js';
 import * as setup from './setup.js';
 import * as skills from './skills.js';
 
@@ -109,7 +109,7 @@ const saveMemory = patch => saveConfig({ memory: { ...state.config.memory, ...pa
 export function render() {
   const cfg = state.config;
   const group = (title, rows) => `<div class="card"><div class="cap">${title}</div>${rows.join('')}</div>`;
-  root.innerHTML = `
+  keepTyped(root, () => { root.innerHTML = `
     <div class="page-head"><h1>Settings</h1></div>
     <div class="settings stack">
       ${group('General', [
@@ -128,7 +128,7 @@ export function render() {
       ])}
       ${group('About', [`<div class="about"><span class="brand-mark lg">${brandSVG(30)}</span><span>Ultron ${esc(info.version)}</span></div>`,
         row('Updates', `<span data-update>${updateButton()}</span>`)])}
-    </div>`;
+    </div>`; });
 }
 
 export async function load() {
@@ -157,7 +157,7 @@ export function mount(el) {
     const text = UPDATE_TEXT[await api.checkForUpdates()];
     if (text) toast(text);
   }));
-  on(root, 'click', '[data-install-update]', () => api.installUpdate());
+  on(root, 'click', '[data-install-update]', installUpdate);
   on(root, 'click', '[data-memory-folder]', async btn => {
     const dir = btn.hasAttribute('data-clear') ? '' : await api.pickFolder();
     if (dir === null) return;
@@ -198,16 +198,10 @@ export function mount(el) {
   on(root, 'click', '[data-sync-forget]', btn => {
     const device = syncInfo.devices.find(d => d.id === btn.dataset.syncForget);
     if (!device) return;
-    const close = openModal(`<div class="modal" role="dialog" aria-modal="true" aria-labelledby="forget-device-title">
-      <div class="modal-head"><h2 id="forget-device-title">Forget ${esc(device.name)}?</h2></div>
-      <div class="modal-body confirm">This deletes its saved usage from the server and hides its future uploads on this PC. Turn off sync on that device to stop uploads.</div>
-      <div class="modal-foot"><span class="spacer"></span>${button('Cancel', { kind: 'ghost', attrs: 'data-close' })}${button('Forget device', { attrs: 'data-confirm-forget' })}</div></div>`);
-    $('#modal [data-close]').focus();
-    $('#modal [data-confirm-forget]').addEventListener('click', async () => {
-      close();
+    confirmFirst(`Forget ${device.name}?`, 'This deletes its saved usage from the server and hides its future uploads on this PC. Turn off sync on that device to stop uploads.', 'Forget device', async () => {
       try { syncInfo = await api.sync.forget(device.id); updateSyncRows(); }
       catch (err) { toast(errorText(err), { kind: 'error' }); }
-    }, { once: true });
+    });
   });
   on(root, 'click', '[data-sync-restore]', async () => {
     syncInfo = await api.sync.showForgotten();

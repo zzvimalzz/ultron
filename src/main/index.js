@@ -239,7 +239,13 @@ function registerIpc() {
   const accountOf = id => store.get().accounts.find(a => a.id === id);
   handle('accounts:targets', (_e, id) => availableTargets(accountOf(id), store.get().accounts));
   handle('accounts:blank', (_e, provider, ownProfile) => blankAccount(provider, store.get().accounts, ownProfile));
-  handle('accounts:update', (_e, id, patch) => store.updateAccount(id, patch));
+  handle('accounts:update', (_e, id, patch) => {
+    const before = accountOf(id);
+    const config = store.updateAccount(id, patch);
+    // Only its folders say where the hub, the memory note and the skills go.
+    if (['dataDir', 'cliHome'].some(folder => accountOf(id)?.[folder] !== before?.[folder])) reconnectAgents();
+    return config;
+  });
   handle('accounts:reorder', (_e, ids) => store.reorder(ids));
   handle('accounts:detect', async (_e, id) => { await detection.refreshOne(id); return overview(); });
   handle('accounts:models', (_e, id) => detection.models(id));
@@ -351,7 +357,11 @@ app.whenReady().then(async () => {
   // Not before setup: the user may be about to choose their own folder, and then the default one is never used.
   if (store.get().setupDone) memory.ensureVault(vaultDir());
   curator = createCurator({
-    store, usage, vault: vaultDir, accounts: usageAccounts, eligible: id => { const a = store.get().accounts.find(x => x.id === id); return crew.eligible(a, detection.tierOf(a)); },
+    store, usage, vault: vaultDir, accounts: usageAccounts,
+    eligible: id => {
+      const a = store.get().accounts.find(x => x.id === id);
+      return crew.eligible(a, detection.tierOf(a)) && !limitsView(detection.limitsOf(id), usage.limitHits(usageAccounts())[id])?.paused;
+    },
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
   });
   curator.start();

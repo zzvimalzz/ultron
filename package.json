@@ -16,11 +16,11 @@
     "package": "electron-builder --win --publish never"
   },
   "devDependencies": {
-    "electron": "^39.2.3",
+    "electron": "^39.8.10",
     "electron-builder": "^26.18.0"
   },
   "allowScripts": {
-    "electron@39.2.3": true
+    "electron@39.8.10": true
   },
   "build": {
     "appId": "app.ultron.launcher",
@@ -58,5 +58,10 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
   }
 }
