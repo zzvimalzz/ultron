@@ -15,6 +15,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 app.on('browser-window-created', (_e, win) => {
   win.webContents.on('console-message', e => { if (e.level === 'error' || e.level === 'warning') console.log(`[renderer ${e.level}]`, e.message); });
   win.webContents.once('did-finish-load', async () => {
+    // The page behaves as focused and visible, whatever window the user has in front of it.
+    win.webContents.debugger.attach();
+    await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
     const results = {};
     await wait(2500);
     for (const step of steps) {

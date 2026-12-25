@@ -316,9 +316,13 @@ function registerIpc() {
   handle('sync:now', async () => { await sync.syncNow(); return sync.view(); });
   handle('sync:forget', (_e, id) => sync.forget(id));
   handle('sync:showForgotten', () => sync.showForgotten());
+  // Without a path the dialog always opens in Downloads.
+  let lastPicked;
   handle('dialog:pickFolder', async () => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
-    return r.canceled ? null : r.filePaths[0];
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: lastPicked });
+    if (r.canceled) return null;
+    [lastPicked] = r.filePaths;
+    return lastPicked;
   });
   handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), logDir: LOG_DIR, sections: memory.MEMORY_SECTIONS, update: updater.status() }));
   handle('app:openPath', (_e, p) => shell.openPath(p));
@@ -338,15 +342,15 @@ app.whenReady().then(async () => {
   await store.load();
   usage = createUsage(path.join(app.getPath('userData'), 'usage-cache.json'));
   forecast = createForecast({ file: path.join(app.getPath('userData'), 'forecast.json'), hourly: (accounts, since) => usage.hourly(accounts, since), stretches: (accounts, since) => usage.stretches(accounts, since) });
-  sync = createSync({
+  sync = await createSync({
     store, usage, accounts: usageAccounts, onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
     tokenFile: path.join(app.getPath('userData'), 'sync-token.bin'), cacheFile: path.join(app.getPath('userData'), 'sync-devices.json'),
     secrets: {
-      encrypt: text => {
-        if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure storage isn't available on this PC");
-        return safeStorage.encryptString(text);
+      encrypt: async text => {
+        if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error("Secure storage isn't available on this PC");
+        return safeStorage.encryptStringAsync(text);
       },
-      decrypt: bytes => safeStorage.decryptString(bytes),
+      decrypt: async bytes => (await safeStorage.decryptStringAsync(bytes)).result,
     },
   });
   cliVersions = createCliVersions({ providers: () => [...new Set(store.get().accounts.map(a => a.provider).filter(p => CLIS[p]))], onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });

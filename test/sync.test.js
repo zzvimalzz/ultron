@@ -123,7 +123,7 @@ function fakeServer(token, beforePut = async () => {}) {
   return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve({ server, saved, requests, url: `http://127.0.0.1:${server.address().port}` })));
 }
 
-function newDevice(name, accounts, records) {
+async function newDevice(name, accounts, records) {
   const dir = fs.mkdtempSync(path.join(TEMP, 'device-'));
   const config = { deviceId: `${name}-0000-4000-8000-000000000000`, sync: { enabled: false, url: '', deviceName: '' } };
   const store = { get: () => config, update: patch => Object.assign(config, patch) };
@@ -131,18 +131,18 @@ function newDevice(name, accounts, records) {
     snapshot: async (list, key, now) => snapshotUsage(records, noContext, list, key, now),
     query: async (list, options, now) => aggregate(records, noContext, list, options, now),
   };
-  const secrets = { encrypt: text => Buffer.from(`sealed:${text}`), decrypt: bytes => bytes.toString().replace('sealed:', '') };
+  const secrets = { encrypt: async text => Buffer.from(`sealed:${text}`), decrypt: async bytes => bytes.toString().replace('sealed:', '') };
   const open = () => createSync({ store, usage, accounts: () => accounts, tokenFile: path.join(dir, 'token.bin'), cacheFile: path.join(dir, 'devices.json'), secrets, onChange() {} });
-  return { config, sync: open(), open, dir };
+  return { config, sync: await open(), open, dir };
 }
 
 test('two devices share totals through the server and match accounts by email without sending it', async () => {
   const { server, saved, requests, url } = await fakeServer('shared-token');
   try {
-    const laptop = newDevice('laptop', [account], recordsAt([HOUR]));
-    const desktop = newDevice('desktop', [{ ...account, id: 'claude-b', name: 'Claude' }], recordsAt([2 * HOUR, 3 * HOUR], 'claude-b'));
+    const laptop = await newDevice('laptop', [account], recordsAt([HOUR]));
+    const desktop = await newDevice('desktop', [{ ...account, id: 'claude-b', name: 'Claude' }], recordsAt([2 * HOUR, 3 * HOUR], 'claude-b'));
     for (const [d, name] of [[laptop, 'Laptop'], [desktop, 'Desktop']]) {
-      d.sync.save({ enabled: true, url, deviceName: name, token: 'shared-token' });
+      await d.sync.save({ enabled: true, url, deviceName: name, token: 'shared-token' });
       await d.sync.syncNow();
     }
     await laptop.sync.syncNow();
@@ -171,16 +171,16 @@ test('two devices share totals through the server and match accounts by email wi
     await laptop.sync.syncNow();
     assert.deepStrictEqual(laptop.sync.view().devices, [], 'new uploads stay hidden here');
     assert.strictEqual((await laptop.sync.merged({ range: '24h' })).totals.total, 1160);
-    const reopened = laptop.open();
+    const reopened = await laptop.open();
     assert.ok(reopened.view().hasForgotten, 'hidden devices stay hidden across restarts');
     assert.deepStrictEqual(reopened.view().devices, []);
     assert.deepStrictEqual(reopened.showForgotten().devices.map(d => d.name), ['Desktop']);
 
-    laptop.sync.save({ url: `${url}/different`, token: 'new-token' });
+    await laptop.sync.save({ url: `${url}/different`, token: 'new-token' });
     await laptop.sync.syncNow();
     assert.strictEqual(laptop.sync.view().lastSyncAt, 0);
     assert.deepStrictEqual(laptop.sync.view().devices, []);
-    assert.deepStrictEqual(laptop.open().view().devices, [], 'a failed connection cannot inherit a different connection’s cache');
+    assert.deepStrictEqual((await laptop.open()).view().devices, [], 'a failed connection cannot inherit a different connection’s cache');
   } finally {
     server.close();
   }
@@ -196,11 +196,11 @@ test('a Claude account is matched across devices by its own account id, and diff
   const claude = (id, dataDir) => ({ id, provider: 'claude', name: 'Claude 1', color: 2, dataDir });
   const { server, url } = await fakeServer('shared-token');
   try {
-    const laptop = newDevice('laptop', [claude('x', profile('p1', 'same-account'))], recordsAt([HOUR], 'x'));
-    const desktop = newDevice('desktop', [claude('y', profile('p2', 'same-account'))], recordsAt([2 * HOUR], 'y'));
-    const stranger = newDevice('stranger', [claude('z', profile('p3', 'another-account'))], recordsAt([3 * HOUR], 'z'));
+    const laptop = await newDevice('laptop', [claude('x', profile('p1', 'same-account'))], recordsAt([HOUR], 'x'));
+    const desktop = await newDevice('desktop', [claude('y', profile('p2', 'same-account'))], recordsAt([2 * HOUR], 'y'));
+    const stranger = await newDevice('stranger', [claude('z', profile('p3', 'another-account'))], recordsAt([3 * HOUR], 'z'));
     for (const [d, name] of [[laptop, 'Laptop'], [desktop, 'Desktop'], [stranger, 'Stranger']]) {
-      d.sync.save({ enabled: true, url, deviceName: name, token: 'shared-token' });
+      await d.sync.save({ enabled: true, url, deviceName: name, token: 'shared-token' });
       await d.sync.syncNow();
     }
     await laptop.sync.syncNow();
@@ -215,14 +215,14 @@ test('a Claude account is matched across devices by its own account id, and diff
 test('a wrong token, an unreachable server and a plain-http URL are reported in plain words', async () => {
   const { server, url } = await fakeServer('right');
   try {
-    const d = newDevice('laptop', [account], recordsAt([HOUR]));
-    d.sync.save({ enabled: true, url, token: 'wrong' });
+    const d = await newDevice('laptop', [account], recordsAt([HOUR]));
+    await d.sync.save({ enabled: true, url, token: 'wrong' });
     await d.sync.syncNow();
     assert.strictEqual(d.sync.view().error, 'The server rejected the token');
     server.close();
     await d.sync.syncNow();
     assert.strictEqual(d.sync.view().error, "Couldn't reach the server");
-    assert.throws(() => d.sync.save({ url: 'http://example.org' }), /https/);
+    await assert.rejects(d.sync.save({ url: 'http://example.org' }), /https/);
   } finally {
     server.close();
   }
@@ -234,18 +234,18 @@ test('an upload already in flight cannot restore data after switching servers', 
   const old = await fakeServer('old-token', () => { entered.resolve(); return hold.promise; });
   const next = await fakeServer('next-token');
   try {
-    const d = newDevice('desktop', [account], recordsAt([HOUR]));
+    const d = await newDevice('desktop', [account], recordsAt([HOUR]));
     old.saved.set('old-laptop', device('old-laptop', usageOf(recordsAt([2 * HOUR]))));
-    d.sync.save({ enabled: true, url: old.url, token: 'old-token' });
+    await d.sync.save({ enabled: true, url: old.url, token: 'old-token' });
     const previousUpload = d.sync.syncNow();
     await entered.promise;
-    d.sync.save({ url: next.url, token: 'next-token' });
+    await d.sync.save({ url: next.url, token: 'next-token' });
     await d.sync.syncNow();
     hold.resolve();
     await previousUpload;
     assert.deepStrictEqual(d.sync.view().devices, []);
     assert.strictEqual(d.sync.view().error, '');
-    assert.deepStrictEqual(d.open().view().devices, []);
+    assert.deepStrictEqual((await d.open()).view().devices, []);
   } finally {
     hold.resolve();
     old.server.close();

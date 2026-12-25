@@ -9,7 +9,7 @@
 **[ultron.swymble.com](https://ultron.swymble.com)**
 
 ![Windows](https://img.shields.io/badge/Windows-11-0078d4?logo=windows&logoColor=white)
-![Electron](https://img.shields.io/badge/Electron-39-47848f?logo=electron&logoColor=white)
+![Electron](https://img.shields.io/badge/Electron-45-47848f?logo=electron&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green)
 ![Personal project](https://img.shields.io/badge/Personal%20project-use%20at%20your%20own%20risk-orange)
 
@@ -106,7 +106,7 @@ You need Windows and at least one of the [Claude](https://claude.ai/download), [
 
 Closing the window keeps Ultron in the tray so limit warnings still arrive. It checks for updates every six hours.
 
-To run from source you need [Node.js](https://nodejs.org) 22+ and Git, on a short path (Windows' 260-character limit breaks Electron otherwise):
+To run from source you need [Node.js](https://nodejs.org) 22.12+ and Git, on a short path (Windows' 260-character limit breaks Electron otherwise):
 
 ```powershell
 npm install
@@ -134,7 +134,7 @@ npm run lint:personal  # fail on personal details in the repo
 npm run package        # build dist/Ultron-Setup-<version>.exe
 ```
 
-Electron 39, no framework and no bundler: CommonJS in `src/main/` and `src/hub/`, vanilla ES modules in `src/renderer/`, `node:test` with synthetic fixtures. Never point development at your real memory vault. Pushing a `v*` tag publishes the installer through GitHub Actions.
+Electron 45, no framework and no bundler: CommonJS in `src/main/` and `src/hub/`, vanilla ES modules in `src/renderer/`, `node:test` with synthetic fixtures. Never point development at your real memory vault. Pushing a `v*` tag publishes the installer through GitHub Actions.
 
 ## License
 
