@@ -11,7 +11,7 @@ const TEMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ultron-memory-'));
 Object.assign(process.env, { HOME: TEMP, USERPROFILE: TEMP, LOCALAPPDATA: path.join(TEMP, 'Local'), APPDATA: path.join(TEMP, 'Roaming') });
 
 const memory = require('../src/hub/memory');
-const { parseOperations } = require('../src/main/curator');
+const { createCurator, parseOperations } = require('../src/main/curator');
 const { condense } = require('../src/main/usage/transcript');
 const { setContextHook, setMemoryBlock } = require('../src/main/agents');
 
@@ -223,9 +223,97 @@ test('the curator reads a fenced JSON block and ignores anything malformed', () 
   const good = [{ op: 'remember', kind: 'session', title: 'T', text: 'x' }, { op: 'update', file: 'MEMORY.md', text: 'y' }, { op: 'forget', file: 'areas/a.md' }];
   assert.deepStrictEqual(parseOperations(`Here you go:\n\`\`\`json\n${JSON.stringify(good)}\n\`\`\`\nDone.`), good);
   assert.deepStrictEqual(parseOperations(JSON.stringify(good)), good);
-  assert.deepStrictEqual(parseOperations('not json at all'), []);
-  assert.deepStrictEqual(parseOperations('```json\n{"op":"forget"}\n```'), []);
+  assert.strictEqual(parseOperations('not json at all'), null);
+  assert.strictEqual(parseOperations('```json\n{"op":"forget"}\n```'), null);
   assert.deepStrictEqual(parseOperations(JSON.stringify([{ op: 'delete', file: 'x' }, { op: 'update', file: 'x' }, null, good[2]])), [good[2]]);
+});
+
+test('a session write-up goes to the project of its folder, and a failed one is tried again, three times at most', { skip: process.platform !== 'win32' }, async t => {
+  const vault = newVault();
+  const project = path.join(dir('code'), 'my-app');
+  fs.mkdirSync(project);
+  const bin = dir('bin');
+  const reply = text => fs.writeFileSync(path.join(bin, 'reply.json'), JSON.stringify({ result: text, is_error: false }));
+  fs.writeFileSync(path.join(bin, 'claude.cmd'), '@echo off\r\nmore > nul\r\necho x>> "%~dp0runs.txt"\r\ntype "%~dp0reply.json"\r\n');
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  t.after(() => { process.env.PATH = PATH; });
+  const runs = () => fs.readFileSync(path.join(bin, 'runs.txt'), 'utf8').trim().split(/\s+/).length;
+
+  const file = path.join(bin, 'session.jsonl');
+  fs.writeFileSync(file, Array.from({ length: 3 }, (_, i) => JSON.stringify({ type: 'user', message: { role: 'user', content: `Step ${i}` } })).join('\n'));
+  const session = { id: 's1', file, provider: 'claude', cwd: project, lastActivity: Date.now() - 3600 * 1000 };
+  const curator = createCurator({
+    store: { get: () => ({ memory: { tidy: true, curator: { account: 'c1', model: '' } }, accounts: [{ id: 'c1', provider: 'claude', cliHome: '' }] }) },
+    usage: { sessions: () => [session] }, accounts: () => [], eligible: () => true, vault: () => vault, onChange: () => {},
+  });
+  const stateFile = path.join(TEMP, '.ultron', 'curator.json');
+  const state = () => JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  const retryNow = () => fs.writeFileSync(stateFile, JSON.stringify({ ...state(), retryAt: 0 }));
+  // The weekly review would run once the session is done.
+  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+  fs.writeFileSync(stateFile, JSON.stringify({ done: {}, lastWeekly: Date.now(), day: new Date().toDateString(), runs: 0 }));
+
+  reply('Sorry, I cannot do that.');
+  await curator.tick();
+  assert.deepStrictEqual([state().tries, state().done], [{ s1: 1 }, {}]);
+  await curator.tick();
+  assert.strictEqual(runs(), 1, 'not again right away');
+
+  retryNow();
+  reply(JSON.stringify([{ op: 'remember', kind: 'project-state', project: 'Something else', text: 'The login works.' }]));
+  await curator.tick();
+  assert.deepStrictEqual([runs(), state().tries, state().done], [2, {}, { s1: session.lastActivity }]);
+  assert.match(read(vault, 'projects/something-else/state.md'), /The login works/);
+  assert.strictEqual(memory.projectFor(vault, project).slug, 'something-else', 'the folder of the session is the project\'s location');
+
+  session.lastActivity += 1000;
+  reply(JSON.stringify([{ op: 'remember', kind: 'project-state', project: 'My App', text: 'The logout works too.' }]));
+  await curator.tick();
+  assert.match(read(vault, 'projects/something-else/state.md'), /The logout works too/, 'one folder stays one project, whatever the model calls it');
+  assert.ok(!exists(vault, 'projects/my-app'));
+
+  session.lastActivity += 1000;
+  reply('No.');
+  for (let i = 0; i < 4; i++) { retryNow(); await curator.tick(); }
+  assert.deepStrictEqual([runs(), state().done.s1], [6, session.lastActivity]);
+
+  // Something the CLI leaves running holds its output open: the timeout ends the run all the same, with the answer it gave.
+  const pidFile = path.join(bin, 'pid');
+  fs.writeFileSync(path.join(bin, 'linger.js'), `const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
+    child.unref();
+    require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(child.pid));`);
+  fs.appendFileSync(path.join(bin, 'claude.cmd'), `"${process.execPath}" "%~dp0linger.js"\r\n`);
+  session.lastActivity += 1000;
+  reply('[]');
+  retryNow();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const run = curator.tick();
+  let polls = 0;
+  await new Promise(resolve => { const poll = setInterval(() => { if (fs.existsSync(pidFile) && ++polls > 10) { clearInterval(poll); resolve(); } }, 100); });
+  t.after(() => process.kill(Number(fs.readFileSync(pidFile, 'utf8'))));
+  t.mock.timers.tick(5 * 60 * 1000);
+  await run;
+  assert.deepStrictEqual([state().tries, state().done.s1], [{}, session.lastActivity]);
+});
+
+test('a system folder never becomes a project', () => {
+  const vault = newVault();
+  const before = fs.readdirSync(path.join(vault, 'projects'));
+  for (const cwd of [os.homedir(), path.parse(os.homedir()).root, path.join(process.env.SystemRoot || 'C:\\Windows', 'System32'), undefined]) {
+    assert.throws(() => memory.remember(vault, { kind: 'project-state', text: 'State', cwd }, 'test'), /project is required/, String(cwd));
+  }
+  assert.deepStrictEqual(fs.readdirSync(path.join(vault, 'projects')), before);
+  memory.remember(vault, { kind: 'project-state', project: 'Pomelo', text: 'State', cwd: os.homedir() }, 'test');
+  assert.strictEqual(memory.projectFor(vault, os.homedir()), null, 'a named project does not take the system folder as its location');
+});
+
+test('long numbers and code are not mistaken for card numbers and passwords', () => {
+  for (const text of ['Started at 1798093862416', 'Order 4111111111111112', 'login(password: string)', 'password: ${PASSWORD}', 'password = process.env.DB_PASSWORD', 'password: <your password>']) {
+    assert.strictEqual(memory.scanSecrets(text), null, text);
+  }
+  assert.strictEqual(memory.scanSecrets('id 4111111111111112, card 4111111111111111'), 'card number');
+  for (const text of ['password: hunter2', 'password=stringent-9', 'Password: "correct horse"']) assert.strictEqual(memory.scanSecrets(text), 'password', text);
 });
 
 test('the memory block is inserted and replaced without touching the user\'s text', () => {

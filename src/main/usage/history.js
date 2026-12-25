@@ -1,7 +1,7 @@
 'use strict';
 // Claude Code deletes old transcripts, so what one counted is kept here for good: tokens and times, never what was said.
 const fs = require('fs');
-const path = require('path');
+const { writeJson } = require('../../hub/files');
 const { log } = require('../../hub/log');
 
 // Codex compresses old rollouts in place, so a transcript is the same one with or without .zst.
@@ -21,9 +21,7 @@ function createHistory(historyFile) {
 
   function save() {
     try {
-      fs.mkdirSync(path.dirname(historyFile), { recursive: true });
-      fs.writeFileSync(`${historyFile}.tmp`, JSON.stringify(kept));
-      fs.renameSync(`${historyFile}.tmp`, historyFile);
+      writeJson(historyFile, kept, 0);
       unsaved = false;
     } catch (err) {
       log('history.save', { ok: false }, err);

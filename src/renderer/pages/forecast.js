@@ -5,10 +5,10 @@ import { CONFIDENCE, STATUS, VERDICTS, brief, continueTargets, gauge, pct, rate,
 import { LIMIT_NOTES, windowName } from '../lib/limits.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
-import { ICONS, button, onSegment, onSelect, segmented, select, skeleton, tip, tipRows } from '../lib/ui.js';
+import { ICONS, button, infoTip, onSegment, onSelect, segmented, select, skeleton, tip, tipRows } from '../lib/ui.js';
 import { launch } from './accounts.js';
 import { mountUseItUp, useItUp } from './useitup.js';
-import { api, state, accountById } from '../lib/state.js';
+import { api, state, accountById, signIn, toastError } from '../lib/state.js';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -52,7 +52,10 @@ function tile({ account, entry, note }) {
   const face = eyes ? { ...account, mascot: { ...account.mascot, eyes } } : account;
   const head = `<span class="fc-tile-head"><span class="fc-mascot">${mascotSVG(face, 34)}</span><b>${esc(account.name)}</b></span>`;
   const style = `--account:${colorHex(account.color)}`;
-  if (!entry) return `<div class="fc-tile" style="${style}">${head}<p class="fc-off">${esc(LIMIT_NOTES[note])}</p></div>`;
+  if (!entry) {
+    const signIn = ['signin', 'other'].includes(note) ? button('Sign in', { kind: 'sm', attrs: `data-sign-in="${esc(account.id)}"` }) : '';
+    return `<div class="fc-tile" style="${style}">${head}<p class="fc-off">${esc(LIMIT_NOTES[note])}</p>${signIn}</div>`;
+  }
   const bars = entry.windows.map(w => `<div class="fc-mini tone-${STATUS[w.status].tone}"><span>${windowName(w.minutes)}</span><b>${esc(brief(w))}</b>`
     + `<div class="fc-track"><i class="ahead" style="width:${Math.min(100, w.projected ?? 0)}%"></i><i style="width:${Math.min(100, w.percent)}%"></i></div></div>`).join('');
   const strained = ['limited', 'over', 'early'].includes(worst.status) && continueTargets(account.id).length;
@@ -108,7 +111,6 @@ function accountCard({ account, entry, note }) {
   const style = `--account:${colorHex(account.color)}`;
   if (note === 'checking') return `<div class="card">${skeleton('100%', '300px')}</div>`;
   const head = `<div class="fc-head"><span class="mini">${mascotSVG(account, 22)}</span><b>${esc(account.name)}</b>${planBadge(state.overview[account.id] || {})}</div>`;
-  if (!entry) return `<div class="card fc-card" id="fc-${esc(account.id)}" style="${style}">${head}<p class="fc-off">${esc(LIMIT_NOTES[note])}</p></div>`;
   return `<div class="card fc-card" id="fc-${esc(account.id)}" style="${style}">${head}
     <div class="fc-wins">${entry.windows.map(w => windowPanel(entry, w)).join('')}</div></div>`;
 }
@@ -235,7 +237,7 @@ function advisor() {
   const projects = [{ value: '', label: 'Something new' }, ...known.map(p => ({ value: p.name, label: `${p.name} · ${p.runs} runs` }))];
   const lengths = Object.keys(list[0].entry.advice.lengths).map(Number).sort((x, y) => x - y).map(h => ({ value: h, label: jobLabel(h) }));
   return `<div class="card fc-advisor">
-    <div class="card-head"><h2>Run it now or wait</h2><span class="info-tip" data-tip="${tip(JOB_NOTE)}" aria-label="How jobs are sized">${ICONS.info}</span></div>
+    <div class="card-head"><h2>Run it now or wait</h2>${infoTip(JOB_NOTE, 'How jobs are sized')}</div>
     <div class="fc-picks">
       <div class="fc-pick"><span>Running</span>${select('project', projects, project ? project.name : '')}</div>
       ${project ? '' : `<div class="fc-pick"><span>Job length</span>${segmented('job', lengths, jobHours)}</div>`}
@@ -259,7 +261,7 @@ function body() {
       + '<span>Forecasts learn from usage limits. Sign in to the Claude or Codex CLI on an account and its windows appear here.</span></div>';
   }
   const tiles = `<div class="fc-tiles">${list.map(tile).join('')}</div>`;
-  const cards = list.map(accountCard).join('');
+  const cards = list.filter(r => r.entry || r.note === 'checking').map(accountCard).join('');
   return list.some(r => r.entry) ? `${tiles}${useItUp()}${advisor()}${cards}${rhythm()}${weekCard()}${learningCard()}` : `${tiles}${cards}`;
 }
 
@@ -303,7 +305,7 @@ function drawCharts() {
 
 export function render() {
   root.innerHTML = `
-    <div class="page-head"><h1>Forecast</h1><span class="info-tip" data-tip="${tip(INFO)}" aria-label="About forecasts">${ICONS.info}</span></div>
+    <div class="page-head"><h1>Forecast</h1>${infoTip(INFO, 'About forecasts')}</div>
     <div class="stack">${body()}</div>`;
   drawCharts();
 }
@@ -329,6 +331,7 @@ export function mount(el) {
   });
   mountUseItUp(root, render);
   on(root, 'click', '[data-open]', openEl => launch(openEl.dataset.open));
+  on(root, 'click', '[data-sign-in]', btn => signIn(btn.dataset.signIn, 'cli').catch(toastError));
   onSegment(root, 'job', hours => {
     jobHours = Number(hours);
     render();

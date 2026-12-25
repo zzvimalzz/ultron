@@ -58,8 +58,10 @@ export function stackedBars({ width, height = 240, buckets, series, format }) {
 
 // Cells stretch to fill a fixed box, so switching views never changes the card's size.
 // cells[r][c] = { value, tip, text? } or null for days outside the period.
-export function heatGrid({ width, height, cells, rowLabels, colLabels, levels, labelWidth = 48 }) {
+export function heatGrid({ width, height, cells, rowLabels, colLabels, levels }) {
   const rows = cells.length, cols = cells[0].length;
+  // An axis character is under 7 px wide.
+  const labelWidth = Math.max(48, ...rowLabels.map(label => (label || '').length * 7));
   const top = 18, gap = 3;
   const cw = (width - labelWidth) / cols - gap;
   const ch = (height - top) / rows - gap;

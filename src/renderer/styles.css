@@ -560,13 +560,14 @@ table.list td.name { font-weight: 500; overflow: hidden; text-overflow: ellipsis
 
 /* Toasts */
 .toasts { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 120; display: flex; flex-direction: column; gap: var(--sp-2); align-items: center; pointer-events: none; }
-.toast { display: flex; align-items: center; gap: var(--sp-2); background: var(--raised); color: var(--text); border: 1px solid var(--border-strong); padding: 9px var(--sp-4) 9px var(--sp-3); border-radius: var(--r-md); box-shadow: var(--shadow-3); font-weight: 500; font-size: var(--fs-small); white-space: nowrap; animation: toast-in var(--dur-3) var(--spring); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
+.toast { display: flex; align-items: center; gap: var(--sp-2); background: var(--raised); color: var(--text); border: 1px solid var(--border-strong); padding: 9px var(--sp-4) 9px var(--sp-3); border-radius: var(--r-md); box-shadow: var(--shadow-3); font-weight: 500; font-size: var(--fs-small); max-width: min(560px, calc(100vw - 48px)); overflow-wrap: anywhere; animation: toast-in var(--dur-3) var(--spring); transition: opacity var(--dur-2) var(--ease-out), transform var(--dur-2) var(--ease-out); }
 .toast-icon svg { width: 22px; height: auto; display: block; }
 .toast.out { opacity: 0; transform: translateY(8px); }
 .toast.error { border-color: color-mix(in srgb, var(--danger) 50%, transparent); color: var(--danger); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px) scale(.98); } }
 
 /* Modal and drawer */
+#modal, #drawer { outline: none; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(10,10,9,.45); display: grid; place-items: center; animation: fade var(--dur-2) var(--ease-out); }
 .modal-backdrop[hidden] { display: none; }
 .modal-backdrop.closing { opacity: 0; transition: opacity var(--dur-2) var(--ease-out); pointer-events: none; }
@@ -632,7 +633,7 @@ details.adv .field { margin-top: var(--sp-3); }
 .steps i.on { background: var(--accent); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3); }
 .tile-wrap { position: relative; }
-.tile { width: 100%; border: 1px solid var(--border-strong); background: transparent; border-radius: var(--r-lg); padding: var(--sp-6) var(--sp-6) var(--sp-7); display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); font-weight: 600; cursor: pointer; transition: border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), transform var(--dur-1) var(--ease-out); }
+.tile { width: 100%; height: 100%; border: 1px solid var(--border-strong); background: transparent; border-radius: var(--r-lg); padding: var(--sp-6) var(--sp-6) var(--sp-7); display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); font-weight: 600; cursor: pointer; transition: border-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out), transform var(--dur-1) var(--ease-out); }
 .tile:hover { border-color: color-mix(in srgb, var(--text) 25%, transparent); }
 .tile:active { transform: scale(.97); }
 .tile.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--tint); }
@@ -778,7 +779,7 @@ details.adv .field { margin-top: var(--sp-3); }
 .meter-foot.warn { color: var(--warn); font-weight: 600; }
 @media (max-width: 1080px) { .fc-rhythm { grid-template-columns: minmax(0, 1fr); } .fc-wins { grid-template-columns: minmax(0, 1fr); } }
 
-/* Ultron page: the live map fills the window */
+/* Live page: the map fills the window */
 .main.immersive .scroller { position: relative; padding: 0; overflow: hidden; scrollbar-gutter: auto; }
 .main.immersive .page { position: absolute; inset: 0; max-width: none; margin: 0; }
 .main.immersive .titlebar { position: absolute; top: 0; left: 0; right: 0; z-index: 6; }

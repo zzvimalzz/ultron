@@ -5,6 +5,7 @@ const zlib = require('zlib');
 const { pipeline } = require('stream');
 const { emptyRecord, readLines } = require('./parsers');
 const { walkFiles } = require('./walk');
+const { writeJson } = require('../../hub/files');
 
 const CACHE_VERSION = 11;
 
@@ -85,7 +86,7 @@ function createScanner(cacheFile, onGone = () => {}) {
     for (const [file] of lost) { delete cache.files[file]; changed = true; }
     if (changed && Date.now() - savedAt > 30000) {
       savedAt = Date.now();
-      try { fs.writeFileSync(cacheFile, JSON.stringify(cache)); } catch { /* cache is an optimisation */ }
+      try { writeJson(cacheFile, cache, 0); } catch { /* cache is an optimisation */ }
     }
     return changed;
   }

@@ -116,6 +116,41 @@ test('spawnCli runs npm shims through cmd.exe and everything else directly', () 
   assert.deepStrictEqual(calls[1], ['C:\\bin\\claude.exe', ['-p'], { cwd: 'y' }]);
 });
 
+test('arguments with quotes reach an npm shim whole and cannot start another command', { skip: process.platform !== 'win32' }, async () => {
+  const bin = fs.mkdtempSync(path.join(TEMP, 'shim '));
+  fs.writeFileSync(path.join(bin, 'echo.js'), "require('fs').writeFileSync(require('path').join(__dirname, 'args.json'), JSON.stringify(process.argv.slice(2)));");
+  fs.writeFileSync(path.join(bin, 'tool.cmd'), `@echo off\r\n"${process.execPath}" "%~dp0echo.js" %*\r\n`);
+  const args = ['a "quoted" word', 'x" & echo pwned> "pwned.txt', 'trailing\\', 'C:\\a b\\', '{"env":{"A":"1 & 2"}}'];
+  await new Promise((resolve, reject) => spawnCli(path.join(bin, 'tool.cmd'), args, { cwd: bin, stdio: 'ignore' }).once('error', reject).once('close', resolve));
+  assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(bin, 'args.json'), 'utf8')), args);
+  assert.ok(!fs.existsSync(path.join(bin, 'pwned.txt')));
+});
+
+test('an unreadable config is kept, and the last good one is used', async () => {
+  const folder = fs.mkdtempSync(path.join(TEMP, 'config-'));
+  const file = path.join(folder, 'config.json');
+  const names = store => store.get().accounts.map(x => x.name);
+  const open = async () => { const store = createStore(file); await store.load(); return store; };
+  fs.writeFileSync(file, JSON.stringify({ accounts: [{ id: 'a', provider: 'claude', name: 'Work', cliHome: '' }] }));
+  assert.deepStrictEqual(names(await open()), ['Work']);
+
+  fs.writeFileSync(file, '{"accounts": [');
+  assert.deepStrictEqual(names(await open()), ['Work']);
+  const kept = fs.readdirSync(folder).find(name => name.includes('.unreadable-'));
+  assert.strictEqual(fs.readFileSync(path.join(folder, kept), 'utf8'), '{"accounts": [');
+});
+
+test('a config that reads fine is used even when its backup cannot be written', async () => {
+  const folder = fs.mkdtempSync(path.join(TEMP, 'config-'));
+  const file = path.join(folder, 'config.json');
+  fs.writeFileSync(file, JSON.stringify({ accounts: [{ id: 'a', provider: 'claude', name: 'Work', cliHome: '' }] }));
+  fs.mkdirSync(`${file}.bak`);
+  const store = createStore(file);
+  await store.load();
+  assert.strictEqual(store.get().accounts[0].name, 'Work');
+  assert.deepStrictEqual(fs.readdirSync(folder).sort(), ['config.json', 'config.json.bak']);
+});
+
 test('modelArgs builds the arguments for each CLI from the chosen model and effort', () => {
   const both = { model: 'sonnet', effort: 'low' };
   assert.deepStrictEqual(modelArgs({ provider: 'claude', ...both }), ['--model', 'sonnet', '--effort', 'low']);

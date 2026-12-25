@@ -239,7 +239,13 @@ function registerIpc() {
   const accountOf = id => store.get().accounts.find(a => a.id === id);
   handle('accounts:targets', (_e, id) => availableTargets(accountOf(id), store.get().accounts));
   handle('accounts:blank', (_e, provider, ownProfile) => blankAccount(provider, store.get().accounts, ownProfile));
-  handle('accounts:update', (_e, id, patch) => store.updateAccount(id, patch));
+  handle('accounts:update', (_e, id, patch) => {
+    const before = accountOf(id);
+    const config = store.updateAccount(id, patch);
+    // Only its folders say where the hub, the memory note and the skills go.
+    if (['dataDir', 'cliHome'].some(folder => accountOf(id)?.[folder] !== before?.[folder])) reconnectAgents();
+    return config;
+  });
   handle('accounts:reorder', (_e, ids) => store.reorder(ids));
   handle('accounts:detect', async (_e, id) => { await detection.refreshOne(id); return overview(); });
   handle('accounts:models', (_e, id) => detection.models(id));
@@ -310,9 +316,13 @@ function registerIpc() {
   handle('sync:now', async () => { await sync.syncNow(); return sync.view(); });
   handle('sync:forget', (_e, id) => sync.forget(id));
   handle('sync:showForgotten', () => sync.showForgotten());
+  // Without a path the dialog always opens in Downloads.
+  let lastPicked;
   handle('dialog:pickFolder', async () => {
-    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
-    return r.canceled ? null : r.filePaths[0];
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: lastPicked });
+    if (r.canceled) return null;
+    [lastPicked] = r.filePaths;
+    return lastPicked;
   });
   handle('app:info', () => ({ version: app.getVersion(), userData: app.getPath('userData'), logDir: LOG_DIR, sections: memory.MEMORY_SECTIONS, update: updater.status() }));
   handle('app:openPath', (_e, p) => shell.openPath(p));
@@ -332,15 +342,15 @@ app.whenReady().then(async () => {
   await store.load();
   usage = createUsage(path.join(app.getPath('userData'), 'usage-cache.json'));
   forecast = createForecast({ file: path.join(app.getPath('userData'), 'forecast.json'), hourly: (accounts, since) => usage.hourly(accounts, since), stretches: (accounts, since) => usage.stretches(accounts, since) });
-  sync = createSync({
+  sync = await createSync({
     store, usage, accounts: usageAccounts, onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
     tokenFile: path.join(app.getPath('userData'), 'sync-token.bin'), cacheFile: path.join(app.getPath('userData'), 'sync-devices.json'),
     secrets: {
-      encrypt: text => {
-        if (!safeStorage.isEncryptionAvailable()) throw new Error("Secure storage isn't available on this PC");
-        return safeStorage.encryptString(text);
+      encrypt: async text => {
+        if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error("Secure storage isn't available on this PC");
+        return safeStorage.encryptStringAsync(text);
       },
-      decrypt: bytes => safeStorage.decryptString(bytes),
+      decrypt: async bytes => (await safeStorage.decryptStringAsync(bytes)).result,
     },
   });
   cliVersions = createCliVersions({ providers: () => [...new Set(store.get().accounts.map(a => a.provider).filter(p => CLIS[p]))], onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); } });
@@ -351,7 +361,11 @@ app.whenReady().then(async () => {
   // Not before setup: the user may be about to choose their own folder, and then the default one is never used.
   if (store.get().setupDone) memory.ensureVault(vaultDir());
   curator = createCurator({
-    store, usage, vault: vaultDir, accounts: usageAccounts, eligible: id => { const a = store.get().accounts.find(x => x.id === id); return crew.eligible(a, detection.tierOf(a)); },
+    store, usage, vault: vaultDir, accounts: usageAccounts,
+    eligible: id => {
+      const a = store.get().accounts.find(x => x.id === id);
+      return crew.eligible(a, detection.tierOf(a)) && !limitsView(detection.limitsOf(id), usage.limitHits(usageAccounts())[id])?.paused;
+    },
     onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('live'); },
   });
   curator.start();

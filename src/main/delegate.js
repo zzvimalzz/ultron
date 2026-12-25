@@ -87,11 +87,11 @@ const beating = file => { try { return Date.now() - fs.statSync(file).mtimeMs < 
 const isAlive = pid => { try { return Boolean(pid) && process.kill(pid, 0); } catch { return false; } };
 
 // What a finished job that wrote leaves for the caller to find: the commit on its branch, or the images it saved.
-function keep(record) {
+async function keep(record) {
   if (record.kind === 'implement') {
-    const { commit, changes } = worktree.commit(record);
+    const { commit, changes } = await worktree.commit(record);
     if (!commit) {
-      worktree.discard(record);
+      await worktree.discard(record);
       return { note: 'It made no changes.', fields: { merged: 'discarded' } };
     }
     return { note: `Changes: ${changes}, on branch ${record.branch} (git diff ${record.base.slice(0, 8)}..${record.branch}). The user merges it in Ultron.`, fields: { commit, changes } };
@@ -110,6 +110,14 @@ function keep(record) {
 // approvals for jobs that change files.
 function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}), onChange, notify, isAllowed, remember }) {
   const running = new Map();
+  // Jobs whose copy is being made, committed, merged or removed: the tick leaves them alone until that is done.
+  const busy = new Set();
+  // The same failure in a row is logged once, not every tick.
+  let failure = '';
+  const logFailure = err => {
+    if (err.message !== failure) log('delegation.runner', { ok: false }, err);
+    failure = err.message;
+  };
   const accountOf = id => accounts().find(a => a.id === id);
   const nameOf = id => accountOf(id)?.name || 'An agent';
   const finish = (id, change) => { store.update(id, change); onChange(); };
@@ -118,7 +126,29 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
   function leftover(id, needsCommit = false) {
     const record = store.get(id);
     if (!record?.worktree || record.merged || !store.FINISHED.includes(record.state) || (needsCommit && !record.commit)) throw new Error('Nothing is left to merge or discard');
+    if (busy.has(id)) throw new Error('Ultron is still working on that copy');
     return record;
+  }
+
+  async function clearCopy(record, action, merged) {
+    busy.add(record.id);
+    try { await action(record); } finally { busy.delete(record.id); }
+    finish(record.id, () => ({ merged }));
+  }
+
+  // The job starts once its copy is there, on a later tick.
+  async function prepare(record) {
+    const { id } = record;
+    busy.add(id);
+    try {
+      const workspace = await worktree.create(record);
+      if (store.FINISHED.includes(store.get(id)?.state)) await worktree.discard({ ...record, ...workspace });
+      else store.update(id, () => workspace);
+    } catch (err) {
+      finish(id, () => ({ state: 'failed', error: firstLine(err.message), endedAt: Date.now() }));
+    } finally {
+      busy.delete(id);
+    }
   }
 
   // Failing tests go back to the delegate's own session, up to MAX_FIXES times; the job is done once they pass or the tries run out.
@@ -187,10 +217,8 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       return fail('Move reference images to a path without % before using a Codex command shim.');
     }
     // A job that writes gets its own place to do it, made once; a follow-up goes back to the same one.
-    let workspace = {};
-    if (store.KINDS[record.kind].write && !record.workdir) {
-      try { workspace = record.kind === 'implement' ? worktree.create(record) : worktree.emptyFolder(record); } catch (err) { return fail(firstLine(err.message)); }
-    }
+    if (record.kind === 'implement' && !record.workdir) return prepare(record);
+    const workspace = store.KINDS[record.kind].write && !record.workdir ? worktree.emptyFolder(record) : {};
     const cwd = workspace.workdir || record.workdir || record.folder;
 
     // A job that comes after others is told what they answered, each time its brief is sent; a team's jobs also know of each other.
@@ -246,10 +274,12 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     running.set(id, pid);
     const check = () => {
       const alive = isAlive(pid);
-      noteSession(id);
+      try { noteSession(id); } catch (err) { logFailure(err); }
       if (alive) return;
       clearInterval(timer);
-      settle(id);
+      running.delete(id);
+      busy.add(id);
+      settle(id).catch(logFailure).finally(() => busy.delete(id));
     };
     const timer = setInterval(check, POLL_MS);
     check();
@@ -264,8 +294,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     if (sessionId) store.update(id, () => ({ sessionId }));
   }
 
-  function settle(id) {
-    running.delete(id);
+  async function settle(id) {
     const record = store.get(id);
     const files = runFiles(runDir(id));
     const clear = () => fs.rmSync(runDir(id), { recursive: true, force: true });
@@ -286,13 +315,19 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     try {
       if (!interrupted && !err) ({ text, report } = store.splitReport(HEADLESS[account.provider].answer({ stdout: readText(files.out), out: answerFile(id) }).trim()));
       if (!interrupted && !err && !text) err = new Error('No answer came back');
-      if (!interrupted && !err) Object.assign(saved, keep(store.get(id)));
-    } catch (e) { err = new Error(firstLine(readText(files.err).slice(-500)) || e.message); }
+    } catch (e) {
+      // Without a readable answer the CLI's own complaint says more; an error it did report is already the reason.
+      const unreadable = e instanceof SyntaxError || e.code === 'ENOENT';
+      err = new Error((unreadable && firstLine(readText(files.err).slice(-500))) || e.message);
+    }
+    if (!interrupted && !err) {
+      try { Object.assign(saved, await keep(store.get(id))); } catch (e) { err = e; }
+    }
     if (saved.note) text += `\n\n${saved.note}`;
     const conclude = (state, answer, tests = null) => {
       log('delegation.run', { id, kind: record.kind, to: record.to, provider: account?.provider, state, ok: state !== 'failed', ms: Date.now() - started });
       finish(id, r => ({
-        state, question: null, stop: false, ...(state === 'held' ? {} : { endedAt: tests ? Date.now() : ended }),
+        state, question: null, stop: false, ...(state === 'held' ? {} : { hold: false, endedAt: tests ? Date.now() : ended }),
         error: state === 'failed' ? firstLine(err.message) : '',
         ...(state === 'done' ? { ...store.post(r, 'delegate', 'result', answer), result: answer, resultFile: store.keepResult(r.id, answer), ...saved.fields, tests, report } : {}),
       }));
@@ -301,7 +336,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     };
     const state = stopped ? 'stopped' : held ? 'held' : err ? 'failed' : 'done';
     const job = state === 'done' && saved.fields?.commit && store.get(id);
-    const testing = job && gate.status(job);
+    const testing = job && await gate.status(job);
     if (testing === 'ready') return checkTests(job, text, conclude);
     conclude(state, testing === 'changed' ? `${text}\n\nTests: not run, because the delegate changed the test script.` : text);
   }
@@ -323,7 +358,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
     const records = store.list();
     enforceBudgets(records);
     bindAskers(records);
-    for (const r of records) {
+    for (const r of records.filter(x => !busy.has(x.id))) {
       const live = running.has(r.id);
       const asked = r.state === 'waiting' && r.question;
       // Ultron was closed while this ran: its host says whether it is still going, and what it left if not.
@@ -361,7 +396,7 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       else notify(r.state === 'done' ? `${nameOf(r.to)} finished` : `${nameOf(r.to)} couldn't finish`, r.state === 'done' ? r.title : r.error || r.title);
     }
     // A job that fails to start takes no place, so the count is of what is running.
-    for (const r of records.filter(x => x.state === 'queued' && !x.stop && !x.hold && x.approval !== 'pending').sort((a, b) => a.createdAt - b.createdAt)) {
+    for (const r of records.filter(x => x.state === 'queued' && !busy.has(x.id) && !x.stop && !x.hold && x.approval !== 'pending').sort((a, b) => a.createdAt - b.createdAt)) {
       if (r.awaitAsker && !r.askerSession && Date.now() - r.createdAt < ASKER_GRACE_MS) continue;
       if (r.notBefore > Date.now()) continue;
       if (r.after.length && !r.startedAt) {
@@ -384,10 +419,10 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
   return {
     start() {
       store.prune(r => {
-        if (r.worktree && !r.merged) worktree.discard(r);
+        if (r.worktree && !r.merged) worktree.discard(r).catch(logFailure);
         fs.rmSync(runDir(r.id), { recursive: true, force: true });
       });
-      setInterval(tick, TICK_MS);
+      setInterval(() => { try { tick(); failure = ''; } catch (err) { logFailure(err); } }, TICK_MS);
     },
     tick,
     stop(id) { store.update(id, () => ({ stop: true })); tick(); },
@@ -419,8 +454,8 @@ function createDelegate({ accounts, sessionsOf, repliesOf, ranWith = () => ({}),
       return `data:image/${path.extname(full).slice(1).toLowerCase().replace('jpg', 'jpeg')};base64,${fs.readFileSync(full).toString('base64')}`;
     },
     // What a finished implement job left: merge its branch into the one it came from, or throw it away.
-    merge(id) { worktree.merge(leftover(id, true)); finish(id, () => ({ merged: 'merged' })); },
-    discard(id) { worktree.discard(leftover(id)); finish(id, () => ({ merged: 'discarded' })); },
+    merge: async id => clearCopy(leftover(id, true), worktree.merge, 'merged'),
+    discard: async id => clearCopy(leftover(id), worktree.discard, 'discarded'),
     // Newest first. `tokens` is what the job used in the delegate's session; `askerTokens` what the asking session used while it lasted.
     // `model` and `effort` are what it ran with, else what was asked for, else the account's own choice.
     view() {

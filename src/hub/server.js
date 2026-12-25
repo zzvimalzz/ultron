@@ -63,10 +63,14 @@ function availabilityTool() {
 
 const { sameFolder } = delegations;
 
+// A model or effort goes on the delegate's command line, also when the account's own list, which would refuse it, isn't known yet.
+const SETTING_NAME = /^[\w.:/@[\]-]+$/;
+
 // The model and effort a job runs with: what the caller asked for if the account offers it, else a cheap model for an
 // explorer, else the account's own choice.
 function jobSettings(agent, kind, { model, effort }) {
   const offered = agent.models || [];
+  for (const name of [model, effort]) if (name && !SETTING_NAME.test(name)) throw new Error(`"${name}" isn't the name of a model or effort level.`);
   if (model && offered.length && !offered.some(m => m.id === model)) {
     throw new Error(`${agent.name} has no model "${model}". It has: ${offered.filter(m => m.id).map(m => m.id).join(', ') || 'only its default'}.`);
   }
@@ -109,7 +113,7 @@ function pickAgent(crew, me, kind, taken, { unlike, defer }) {
 }
 
 // A time for an agent to tell the person.
-const at = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const at = t => new Date(t).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 
 const isAuto = to => !to || to.trim().toLowerCase() === 'auto';
 
@@ -409,7 +413,7 @@ function checkInbox() {
     .filter(e => e.type === 'message' && (e.to === 'all' || ids.includes(e.to)) && !(me && e.from.agent === me.id));
   writeJson(inbox, { lastRead: Date.now() });
   return messages.length
-    ? messages.map(e => `From ${nameOf(crew, e.from)} at ${new Date(e.t).toLocaleString()}:\n${e.text}`).join('\n\n')
+    ? messages.map(e => `From ${nameOf(crew, e.from)} at ${at(e.t)}:\n${e.text}`).join('\n\n')
     : 'No new messages.';
 }
 

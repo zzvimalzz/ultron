@@ -23,10 +23,11 @@ function readJson(file, fallback) {
 // An empty string for a file that isn't there or can't be read.
 const readText = file => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-function writeJson(file, data) {
+// Written beside the file and moved over it, so a crash halfway never leaves a torn one.
+function writeJson(file, data, indent = 2) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(data, null, indent));
   fs.renameSync(tmp, file);
 }
 

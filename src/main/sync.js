@@ -27,14 +27,14 @@ function validUrl(text) {
   return url.origin + url.pathname.replace(/\/+$/, '');
 }
 
-function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onChange }) {
+async function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onChange }) {
   const settings = () => store.get().sync;
-  const readToken = () => { try { return secrets.decrypt(fs.readFileSync(tokenFile)); } catch { return ''; } };
+  const readToken = async () => { try { return await secrets.decrypt(fs.readFileSync(tokenFile)); } catch { return ''; } };
   const emptyCache = key => ({ key, devices: [], forgotten: [], lastSyncAt: 0 });
   const connect = ({ enabled, url }, secret, queue = Promise.resolve()) => ({
     enabled, url, secret, queue, key: url && secret ? hmac(secret, `device-sync-cache:${url}`) : '',
   });
-  let connection = connect(settings(), readToken());
+  let connection = connect(settings(), await readToken());
   const saved = readJson(cacheFile, null);
   let cache = connection.key && saved?.key === connection.key && Array.isArray(saved.devices) && Array.isArray(saved.forgotten) ? saved : emptyCache(connection.key);
   let error = '';
@@ -145,13 +145,15 @@ function createSync({ store, usage, accounts, tokenFile, cacheFile, secrets, onC
     return fromRows(others(), options, now, { ...data, ...deviceInfo(), accounts: names });
   }
 
-  function save({ token: plain, ...patch }) {
+  async function save({ token: plain, ...patch }) {
+    // Before anything is read: the rest runs in one go, so two saves can't undo each other.
+    const sealed = plain?.trim() ? await secrets.encrypt(plain.trim()) : null;
     const next = { ...settings(), ...patch };
     if (patch.url !== undefined) next.url = validUrl(patch.url.trim());
     const secret = plain === undefined ? connection.secret : plain.trim();
     const previous = connection;
     if (secret !== previous.secret) {
-      if (secret) fs.writeFileSync(tokenFile, secrets.encrypt(secret));
+      if (sealed) fs.writeFileSync(tokenFile, sealed);
       else fs.rmSync(tokenFile, { force: true });
     }
     const renamed = next.deviceName !== settings().deviceName;

@@ -53,6 +53,7 @@ function createCliVersions({ providers, onChange }) {
   const known = new Map();
 
   async function check() {
+    const before = JSON.stringify([...known]);
     for (const provider of providers()) {
       const entry = known.get(provider) || { installed: '', exe: -1, latest: '', latestAt: 0 };
       try {
@@ -71,7 +72,7 @@ function createCliVersions({ providers, onChange }) {
         log('cli.version', { provider, ok: false }, err);
       }
     }
-    onChange();
+    if (JSON.stringify([...known]) !== before) onChange();
   }
 
   return {

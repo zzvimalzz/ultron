@@ -2,7 +2,7 @@ import { $, esc, on } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { colorHex, mascotSVG } from '../lib/mascots.js';
 import { markdown } from '../lib/markdown.js';
-import { ICONS, button, iconButton, modalOpen, onPage, onSegment, openDrawer, openModal, options, pager, paginate, segmented, skeleton, tip, toast, withSpinner } from '../lib/ui.js';
+import { ICONS, button, confirmFirst, iconButton, modalOpen, onPage, onSegment, openDrawer, openModal, options, pager, paginate, segmented, skeleton, tip, toast, withSpinner } from '../lib/ui.js';
 import { api, accountById, state as app, toastError } from '../lib/state.js';
 
 const PAGE_SIZE = 12;
@@ -600,7 +600,8 @@ export function mount(el) {
     const job = jobs.findLast(r => r.sessionId) || jobs[0];
     api.delegations.open(job.id, btn.dataset.jobOpen).then(where => toast(where ? `Opening in ${where}…` : 'Still running in the background'), toastError);
   });
-  for (const name of ['discard', 'stop', 'pause', 'resume']) on(root, 'click', `[data-${name}]`, btn => act(name, btn.dataset[name]));
+  on(root, 'click', '[data-discard]', btn => confirmFirst('Discard these changes?', "The job's copy and its branch are deleted. This can't be undone.", 'Discard', () => act('discard', btn.dataset.discard)));
+  for (const name of ['stop', 'pause', 'resume']) on(root, 'click', `[data-${name}]`, btn => act(name, btn.dataset[name]));
   on(root, 'click', '[data-copy]', btn => copy(btn.dataset.copy, 'Session id copied'));
   on(root, 'click', '[data-msg-copy]', btn => copy(records.find(r => r.id === btn.dataset.job).thread[btn.dataset.msgCopy].text, 'Message copied'));
   on(root, 'click', '[data-copy-code]', btn => copy(btn.closest('.md-code').querySelector('code').textContent, 'Code copied'));

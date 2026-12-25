@@ -2,7 +2,7 @@ import { $, esc, cssVar } from '../lib/dom.js';
 import * as fmt from '../lib/format.js';
 import { heatGrid, stackedBars } from '../lib/charts.js';
 import { colorHex } from '../lib/mascots.js';
-import { ICONS, onPage, onSegment, options, pager, paginate, segmented, skeleton, tip, tipRows, toast } from '../lib/ui.js';
+import { ICONS, infoTip, onPage, onSegment, options, pager, paginate, segmented, skeleton, tip, tipRows, toast } from '../lib/ui.js';
 import { api, state } from '../lib/state.js';
 
 const RANGES = options([['24h', '24H'], ['7d', '7D'], ['30d', '30D'], ['90d', '90D'], ['all', 'All']]);
@@ -22,11 +22,11 @@ let requestId = 0;
 // The first eight colours have a theme-tuned variable; the rest of the palette is used as it is.
 const seriesColor = slot => cssVar(`--s${slot}`) || colorHex(slot);
 
-// Account tabs come from config and all-time data, so they never change with the range.
+// Account tabs come from config and all-time data, so they never change with the range. A launch-only account has no usage to show.
 function accountOptions() {
   if (state.usageData?.scope === 'all') return state.usageData.accounts.map(a => ({ id: a.id, name: a.name, color: a.color ? seriesColor(a.color) : cssVar('--text-3') }));
   const has = state.usageData ? state.usageData.lastActivity : {};
-  const list = state.config.accounts.map(a => ({ id: a.id, name: a.name, color: seriesColor(a.color) }));
+  const list = state.config.accounts.filter(a => !state.overview[a.id]?.launchOnly).map(a => ({ id: a.id, name: a.name, color: seriesColor(a.color) }));
   if (has.other) list.push({ ...OTHER, color: cssVar('--text-3') });
   return list;
 }
@@ -55,7 +55,7 @@ function timeline(width) {
 function rhythmGrid(width) {
   const { week, weekStart, days, daysStart } = state.usageData.rhythm;
   const levels = [0, 1, 2, 3, 4, 5].map(i => cssVar(`--seq-${i}`));
-  const cell = (value, title, text) => ({ value, text, tip: tipRows(title, [['Responses', value.toLocaleString()]]) });
+  const cell = (value, title, text) => ({ value, text, tip: tipRows(title, [['Responses', fmt.number(value)]]) });
   const dayCell = i => {
     if (i < 0 || i >= days.length) return null;
     const t = dayAt(daysStart, i);
@@ -126,7 +126,7 @@ function body() {
       ${kpi(ICONS.token, 'Tokens', fmt.tokens(t.total))}
       ${kpi(ICONS.model, 'Top model', data.topModel ? esc(data.topModel.model) : '—', data.topModel && `${fmt.percent(data.topModel.share)} of responses`)}
       ${kpi(ICONS.clock, 'Active time', d.h ? `${d.h}<small>h</small> ${d.m}<small>m</small>` : `${d.m}<small>m</small>`)}
-      ${kpi(ICONS.chat, 'Sessions', t.sessions.toLocaleString(), fmt.count(t.messages, 'response'))}
+      ${kpi(ICONS.chat, 'Sessions', fmt.number(t.sessions), fmt.count(t.messages, 'response'))}
     </div>
 
     <div class="card">
@@ -206,7 +206,7 @@ export function render() {
   const hasUsage = data && (data.totals.messages || data.totals.sessions || data.totals.activeMs);
   const accounts = [{ value: 'all', label: 'All' }, ...accountOptions().map(a => ({ value: a.id, label: a.name, dot: a.color }))];
   root.innerHTML = `
-    <div class="page-head"><h1>Usage</h1>${data?.approximate ? `<span class="badge" data-tip="${tip('Remote usage is estimated where a snapshot bucket crosses the start of this range.')}">Partial estimates</span>` : `<span class="info-tip" data-tip="${tip('Claude Code and Codex sessions.')}" aria-label="About this data">${ICONS.info}</span>`}</div>
+    <div class="page-head"><h1>Usage</h1>${data?.approximate ? `<span class="badge" data-tip="${tip('Remote usage is estimated where a snapshot bucket crosses the start of this range.')}">Partial estimates</span>` : infoTip('Claude Code and Codex sessions.', 'About this data')}</div>
     <div class="filters">
       ${scopeChoice()}
       ${segmented('account', accounts, u.account)}

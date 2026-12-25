@@ -1,5 +1,5 @@
 import { $, esc, on } from '../lib/dom.js';
-import { ICONS, badge, button, errorText, openModal, tip, toast } from '../lib/ui.js';
+import { badge, button, confirmFirst, errorText, infoTip, openModal, toast } from '../lib/ui.js';
 import { api, state } from '../lib/state.js';
 
 // A new skill starts from this shape: the outcome, steps, only the rules that need saying, an example and a check.
@@ -31,7 +31,7 @@ export async function load() {
 const skillRow = s => `<div class="set-row"><div class="skill"><b>${esc(s.name)}</b><small>${esc(s.description.split(/(?<=\.)\s/)[0])}</small></div>`
   + `<div class="input-row">${s.bundled ? badge('Built in') : ''}${button(s.bundled ? 'View' : 'Edit', { kind: 'sm', attrs: `data-skill="${esc(s.name)}"` })}</div></div>`;
 
-export const heading = () => `Skills <span class="info-tip" data-tip="${tip(ABOUT)}" aria-label="About skills">${ICONS.info}</span>`;
+export const heading = () => `Skills ${infoTip(ABOUT, 'About skills')}`;
 
 // The Skills card of the Settings page.
 export function rows() {
@@ -49,15 +49,9 @@ function view(skill) {
     `<span class="spacer"></span>${button('Close', { attrs: 'data-close' })}`);
 }
 
-function confirmRemove(skill, done) {
-  const close = dialog(`Delete ${skill.name}?`, '<div class="modal-body confirm">It is removed from Ultron and from every account. This can\'t be undone.</div>',
-    `<span class="spacer"></span>${button('Cancel', { kind: 'ghost', attrs: 'data-close' })}${button('Delete skill', { kind: 'danger', attrs: 'data-confirm' })}`);
-  $('#modal [data-close]').focus();
-  $('#modal [data-confirm]').onclick = async () => {
-    close();
-    try { await api.skills.remove(skill.name); await done(); } catch (err) { toast(errorText(err), { kind: 'error' }); }
-  };
-}
+const confirmRemove = (skill, done) => confirmFirst(`Delete ${skill.name}?`, "It is removed from Ultron and from every account. This can't be undone.", 'Delete skill', async () => {
+  try { await api.skills.remove(skill.name); await done(); } catch (err) { toast(errorText(err), { kind: 'error' }); }
+});
 
 // Without `skill` it adds one; the name is the skill's folder, so it is fixed afterwards.
 function edit(skill, done) {

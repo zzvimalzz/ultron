@@ -2,7 +2,7 @@
 // The Health tab: for each account, whether Ultron's setup is in its CLI folder, when it last used it, and what failed.
 const { recentEvents } = require('../hub/files');
 const { recentLog, clean } = require('../hub/log');
-const { isAgent } = require('../hub/cli');
+const { isAgent, signedIn } = require('../hub/cli');
 const { setupOf } = require('./agents');
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -35,6 +35,7 @@ function health(accounts, skillUse) {
   return {
     accounts: listed.map(a => ({
       id: a.id,
+      signedIn: signedIn(a),
       setup: setup(a),
       memoryAt: Math.max(0, ...memoryUses.filter(([id]) => id === a.id).map(([, t]) => t)),
       skills: skillUse[a.id] || {},

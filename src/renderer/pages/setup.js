@@ -1,7 +1,7 @@
 import { esc, on } from '../lib/dom.js';
 import { mascotSVG } from '../lib/mascots.js';
 import { planBadge } from '../lib/plan.js';
-import { ICONS, button, withSpinner } from '../lib/ui.js';
+import { ICONS, button, infoTip, withSpinner } from '../lib/ui.js';
 import { api, state, loadTargets, saveConfig, toastError } from '../lib/state.js';
 import { openEditor } from './editor.js';
 
@@ -50,7 +50,7 @@ function body() {
   }
   if (step === 2) {
     return radio('new', 'Create a new vault') + radio('folder', 'Use an existing folder', `<span class="spacer"></span>${memoryDir ? `<span class="muted dir">${esc(memoryDir)}</span>` : ''}${button('Browse', { icon: ICONS.folder, attrs: 'data-memory-pick' })}`)
-      + `<div class="lrow"><span class="t">Claude and Codex connect automatically</span><span class="info-tip" data-tip="${esc(CONNECT_TIP)}" aria-label="What connecting does">${ICONS.info}</span></div>`;
+      + `<div class="lrow"><span class="t">Claude and Codex connect automatically</span>${infoTip(CONNECT_TIP, 'What connecting does')}</div>`;
   }
   return `<div class="setup-done">${mascotSVG({ provider: 'claude', color: 2, mascot: { eyes: 'happy', accessory: 'party' } }, 120)}<h3>You're set</h3></div>`;
 }

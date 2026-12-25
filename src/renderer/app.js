@@ -1,7 +1,7 @@
 import { $, $$, esc } from './lib/dom.js';
 import { brandSVG, colorHex, mascotSVG } from './lib/mascots.js';
 import { drawerOpen, installUi, modalOpen, phase, placeThumbs, toast } from './lib/ui.js';
-import { api, loadModels, loadTargets, state } from './lib/state.js';
+import { api, installUpdate, loadModels, loadTargets, state } from './lib/state.js';
 import * as accounts from './pages/accounts.js';
 import * as usage from './pages/usage.js';
 import * as forecast from './pages/forecast.js';
@@ -112,7 +112,7 @@ async function boot() {
     $('#updatePill').hidden = update.state !== 'ready';
     settings.refreshUpdate();
   };
-  $('#updatePill').addEventListener('click', api.installUpdate);
+  $('#updatePill').addEventListener('click', installUpdate);
   api.onUpdate(showUpdate);
   showUpdate(state.info.update);
   $$('.nav-item').forEach(b => b.addEventListener('click', () => show(b.dataset.page)));

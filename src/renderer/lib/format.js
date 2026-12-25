@@ -56,7 +56,8 @@ export function span(ms) {
 export const until = t => span(t - Date.now());
 
 export const percent = share => `${Math.round(share * 100)}%`;
-export const count = (n, noun) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`;
+export const number = n => n.toLocaleString(LOCALE);
+export const count = (n, noun) => `${number(n)} ${noun}${n === 1 ? '' : 's'}`;
 
 export function greeting(hour = new Date().getHours()) {
   return hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';

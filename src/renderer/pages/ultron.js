@@ -195,7 +195,7 @@ function liveCard(s) {
 
 function head() {
   const tools = tab === 'map' ? `${iconButton('data-panel', ICONS.list, 'Live sessions')}${iconButton('data-zen', zen ? ICONS.compress : ICONS.expand, 'Full screen')}` : '';
-  return `<div class="uhead"><h1>Ultron</h1>${segmented('tab', TABS, tab)}<span class="live-count" id="ucount" hidden></span>`
+  return `<div class="uhead"><h1>Live</h1>${segmented('tab', TABS, tab)}<span class="live-count" id="ucount" hidden></span>`
     + `<div class="head-actions">${tools}</div></div>`;
 }
 
